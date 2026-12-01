@@ -8,7 +8,11 @@
 #include "../lib/mario-party-engine/patches/board_back.h"
 #include "rt64_extended_gbi.h"
 
+// A half or a quarter of a screen split between players is widened out to the window's side too (CAMERA_VIEW_SPLIT).
 static s32 widened(unk_Struct00* camera) {
+    if (camera_view_split(camera->unkD8.x, camera->unkD8.z)) {
+        return CAMERA_VIEW_SPLIT;
+    }
     return camera_view_widened(camera->unkD8.x, camera->unkD8.z);
 }
 
@@ -33,8 +37,8 @@ RECOMP_PATCH void func_8001D658(s16 index, Gfx** gfx) {
 RECOMP_PATCH void func_8001D7DC(s16 index, Gfx** gfx) {
     unk_Struct00* camera = &D_800C3110[index];
 
-    // @recomp The whole screen, or the border, to the window's edges.
-    camera_view_scissor(gfx, camera->unkD8.x, camera->unkD8.y, camera->unkD8.z, camera->unkD8.w);
+    // @recomp The whole screen, or the border, to the window's edges, and a split screen's piece to the window's side.
+    camera_view_split_scissor(gfx, camera->unkD8.x, camera->unkD8.y, camera->unkD8.z, camera->unkD8.w);
 }
 
 // The scenes the game draws at 4:3 whatever the window's width, by their overlay (OvlLoad, overlays.c, calls
@@ -56,7 +60,10 @@ RECOMP_PATCH void func_8001D7DC(s16 index, Gfx** gfx) {
 //   views' 3D.
 // - 0x81, the title: its picture, the logo and the characters on white, is a 2D picture of the screen's size.
 //   Stretched over a wide window, the characters and the logo were drawn as much wider as the window is.
-static const u8 overlays_4x3[] = { 0x01, 0x03, 0x04, 0x21, 0x30, 0x81 };
+// - 0x67 and 0x66, the logos at boot (Nintendo 64, Nintendo, Hudson), each on black: 0x67 is the scene the game
+//   starts with (gameman.c), and goes on to 0x66. Stretched over a wide window, each logo was drawn as much wider as
+//   the window is.
+static const u8 overlays_4x3[] = { 0x01, 0x03, 0x04, 0x21, 0x30, 0x66, 0x67, 0x81 };
 
 // The minigames whose 3D ends short of a wide window's edges, and the widest each is drawn, its width over its height:
 // where its stage, floor or sea ends at its narrowest across the minigame's play, at a 32:9 window. The engine draws one
@@ -246,6 +253,12 @@ void widescreen_piranhas_ground_placed(omObjData* ground) {
 
 static s16 piranhas_copies[PIRANHAS_TREES][2];
 
+// The jungle's 2D backdrop (below, widescreen_piranhas_backdrop), reset with the copies as the minigame starts.
+static s32 piranhas_backdrop_known;
+static s32 piranhas_backdrop_swapped;
+static f32 piranhas_backdrop_last;
+void recomp_hud_sprite_nudge(void* sprite, s32 quarters, s32 fresh);
+
 void widescreen_piranhas_trees_copied(omObjData* object) {
     s32 i;
     s32 side;
@@ -258,6 +271,9 @@ void widescreen_piranhas_trees_copied(omObjData* object) {
     for (side = 0; side < 2; side++) {
         piranhas_ground_copies[side] = func_80023FC8(object->model[0]);
     }
+    piranhas_backdrop_known = FALSE;
+    piranhas_backdrop_swapped = FALSE;
+    recomp_hud_sprite_nudge(0, 0, 0);
 }
 
 void widescreen_piranhas_trees(omObjData* object) {
@@ -285,6 +301,54 @@ void widescreen_piranhas_trees(omObjData* object) {
             copy->unk_44 = tree->unk_44;
         }
     }
+}
+
+// The jungle's 2D backdrop behind the trees is two sprite groups (D_80101128_PiranhasPursuit), each one picture 320
+// wide, stretched over the window like the game's other full-screen pictures. The frame function places the first at
+// x and the second at x + 320, x a float kept within -320 to 0 that falls about 1.5 a frame (0x800FB4FC on), each at
+// the whole pixel (trunc). So at a display rate above the game's 30 it stepped 2, 1, 2, 1 pixels a frame, which the
+// renderer's in-between frames carried on unevenly, a jitter; and as x passed -320 and was put back by 320, both
+// pictures jumped by 320 at once and the renderer, taking each for the other moved, slid them across the window for a
+// frame, a flicker. us.toml's hook calls this there with x: it gives the game back the groups to draw, the two swapped
+// each time x is put back, so the picture on the window carries straight on and only the one past its edge jumps,
+// asks the engine to mark that one as new (recomp_hud_sprite_nudge, so it isn't slid), and to shift both pictures'
+// texels by the part of a pixel below x in quarter pixels, their rectangles staying on whole pixels, which is where
+// the renderer draws them in the game's frames; the hook then gives the game x floored, so the two still meet.
+static s16 piranhas_backdrop_order[2];
+extern s16 D_80101128_PiranhasPursuit[2];
+extern u8* D_800EE330[];
+
+s16* widescreen_piranhas_backdrop(f32 x) {
+    s32 fresh = -1;
+    s32 whole = (s32) x;
+    s32 quarters;
+    s32 i;
+
+    if (piranhas_backdrop_known && (x > piranhas_backdrop_last + 160.0f)) {
+        piranhas_backdrop_swapped = !piranhas_backdrop_swapped;
+        fresh = 1;
+    } else if (piranhas_backdrop_known && (x < piranhas_backdrop_last - 160.0f)) {
+        piranhas_backdrop_swapped = !piranhas_backdrop_swapped;
+        fresh = 0;
+    }
+    piranhas_backdrop_known = TRUE;
+    piranhas_backdrop_last = x;
+    piranhas_backdrop_order[0] = D_80101128_PiranhasPursuit[piranhas_backdrop_swapped ? 1 : 0];
+    piranhas_backdrop_order[1] = D_80101128_PiranhasPursuit[piranhas_backdrop_swapped ? 0 : 1];
+
+    if ((f32) whole > x) {
+        whole--;
+    }
+    quarters = (s32) ((x - (f32) whole) * 4.0f + 0.5f);
+    for (i = 0; i < 2; i++) {
+        u8* group = (piranhas_backdrop_order[i] < 0) ? NULL : D_800EE330[piranhas_backdrop_order[i]];
+
+        if (group == NULL) {
+            continue;
+        }
+        recomp_hud_sprite_nudge(*(void**) (group + 0xC), quarters, fresh == i);
+    }
+    return piranhas_backdrop_order;
 }
 
 // Its obstacles, the hanging vines, the logs and the boulders, 25 laid along the track (func_800FB5D4_PiranhasPursuit),
@@ -380,9 +444,85 @@ s32 widescreen_limbo_sprite_freed(s32 index) {
     return index;
 }
 
-void widescreen_limbo_scenery_copied(void) {
+// Its course, the dirt track with the grass before and behind it, is the first model of the minigame's object (made in
+// func_800FA418_LimboDance), which the game moves to the scroll each frame (func_800FB058_LimboDance gives the object
+// the scroll as its x) and slides only the texture of (func_80027C1C), so its ends stand still in the picture. It is a
+// little wider than a 16:9 picture: a wider one showed black under its back corners, and at 32:9 past the dirt's ends
+// too, under the Toads and torches carried on there. A copy of it lies against each of its ends, placed each frame
+// where the course is plus or minus its width (its vertices' x from end to end, times the object's x scale), and
+// hidden and shown with it. The copies share its vertices (func_80023FC8 hands the copy the same model data), so they
+// show the same slid texture as it slides. They take 2 more of the game's 128 forms: with the 30 above, 123 of them.
+static omObjData* limbo_ground;
+static s16 limbo_ground_copies[2];
+static f32 limbo_ground_width;
+
+static s32 skate_lava_vertices(unk2C0C0StructC0* data);
+
+static void limbo_ground_copied(omObjData* object) {
+    unk2C0C0StructC0* data = D_800F2B7C[object->model[0]].unk_6C;
+    unk2C0C0StructE0* buffer;
+    s32 lo = 0x7FFF;
+    s32 hi = -0x8000;
+    s32 count;
+    s32 v;
+    s32 side;
+
+    limbo_ground = NULL;
+    if (data == NULL || data->unk_00 == NULL) {
+        return;
+    }
+    buffer = data->unk_04 != NULL ? data->unk_04 : data->unk_08[0];
+    if (buffer == NULL) {
+        return;
+    }
+    count = skate_lava_vertices(data);
+    for (v = 0; v < count; v++) {
+        lo = buffer[v].unk_00 < lo ? buffer[v].unk_00 : lo;
+        hi = buffer[v].unk_00 > hi ? buffer[v].unk_00 : hi;
+    }
+    if (hi <= lo) {
+        return;
+    }
+    limbo_ground_width = (f32)(hi - lo);
+    for (side = 0; side < 2; side++) {
+        limbo_ground_copies[side] = func_80023FC8(object->model[0]);
+    }
+    limbo_ground = object;
+}
+
+static void limbo_ground_placed(void) {
+    omObjData* ground = limbo_ground;
+    unk_ovl_2D_struct* own;
+    s32 side;
+
+    if (ground == NULL) {
+        return;
+    }
+    own = &D_800F2B7C[ground->model[0]];
+    for (side = 0; side < 2; side++) {
+        unk_ovl_2D_struct* copy;
+
+        if (limbo_ground_copies[side] < 0) {
+            continue;
+        }
+        copy = &D_800F2B7C[limbo_ground_copies[side]];
+        copy->unk_20 = own->unk_20;
+        copy->unk_24 = ground->trans.x + (side == 0 ? -1.0f : 1.0f) * limbo_ground_width * ground->scale.x;
+        copy->unk_28 = ground->trans.y;
+        copy->unk_2C = ground->trans.z;
+        copy->unk_30 = own->unk_30;
+        copy->unk_34 = own->unk_34;
+        copy->unk_38 = own->unk_38;
+        copy->unk_3C = ground->scale.x;
+        copy->unk_40 = ground->scale.y;
+        copy->unk_44 = ground->scale.z;
+    }
+}
+
+void widescreen_limbo_scenery_copied(omObjData* object) {
     s32 i;
 
+    limbo_ground_copied(object);
     for (i = 0; i < LIMBO_PROPS; i++) {
         LimboProp* prop = &D_800FF220_LimboDance[i];
 
@@ -446,6 +586,7 @@ void widescreen_limbo_scenery(void) {
         copy->unk_40 = own->unk_40;
         copy->unk_44 = own->unk_44;
     }
+    limbo_ground_placed();
 }
 
 // Musical Mushroom (overlay 0x0B)'s floor, the grass and the sand ring the players run round on, is one model, its
@@ -618,18 +759,26 @@ s32 widescreen_blooper_gone(omObjData* blooper, s32 player, s32 past_4x3) {
 // picture's; a wider picture showed black past them, the frame's clear: at the top left beside the start's ramp as
 // READY and GO show, and at the top right beyond its far corner as the players go on. The bridge, the start and the
 // goal are models of their own, and the lava's square is laid under them. us.toml's hook calls this once the setup has
-// made it: the square larger in x and z by 3 times what the picture is wider than 4:3 by (twice its size at 16:9, 5
+// made it: the square larger in x and z by 3 times what the picture is wider than 4:3 by (twice its size at 16:9, 6
 // times at 32:9), and its vertices' texture coordinates as many times further from their middle, so its lava keeps the
 // size it had as it reaches the wider picture's corners. The vertices are in each of the model's buffers (it repeats one in every
 // slot); a coordinate stays inside the 16 bits it is kept in, the square no larger than that allows. At 4:3 it keeps
 // its size.
+//
+// The times are a whole number, the next one up (3 at 1.9:1, a 4096x2160 window). Each of the square's 6x6 tiles has
+// texture coordinates of its own, 0 to 42.7 texels across it, and a tile's edge meets its neighbour's 32 texels on, one
+// whole repeat of the 32x32 lava, so the pattern runs on across it. Scaled 2.27 times, that step was 72.5 texels, and at
+// every tile's edge the lava's pattern broke off in a straight line, a grid of seams across the lava.
 #define SKATE_LAVA_MORE 3.0f
 #define SKATE_LAVA_LIST_LONGEST 128
 #define CMD_VTX_SKATE 0x01u
 #define CMD_ENDDL_SKATE 0xDFu
 
 static f32 skate_lava_factor(void) {
-    return 1.0f + SKATE_LAVA_MORE * (mp_play_aspect_ratio() * (3.0f / 4.0f) - 1.0f);
+    f32 k = 1.0f + SKATE_LAVA_MORE * (mp_play_aspect_ratio() * (3.0f / 4.0f) - 1.0f);
+
+    // 16:9's 2 may come out a hair over 2 in floats: that is still 2.
+    return k <= 1.001f ? 1.0f : (f32)((s32)(k - 0.001f) + 1);
 }
 
 // The number of vertices the model's lists draw from, the highest G_VTX's first and count.
@@ -694,8 +843,9 @@ void widescreen_skate_lava(omObjData* camera) {
             }
             middle = (lo + hi) * 0.5f;
             half = (hi - lo) * 0.5f;
+            // Down to a whole number, as skate_lava_factor's.
             if (half > 0.0f && (32767.0f - (middle < 0.0f ? -middle : middle)) / half < k) {
-                k = (32767.0f - (middle < 0.0f ? -middle : middle)) / half;
+                k = (f32)(s32)((32767.0f - (middle < 0.0f ? -middle : middle)) / half);
             }
         }
     }
@@ -719,7 +869,7 @@ void widescreen_skate_lava(omObjData* camera) {
         for (axis = 0; axis < 2; axis++) {
             s32 lo = 0x7FFF;
             s32 hi = -0x8000;
-            f32 middle;
+            s32 middle;
 
             for (v = 0; v < count; v++) {
                 s16 st = axis == 0 ? buffer[v].unk_08 : buffer[v].unk_0A;
@@ -727,11 +877,12 @@ void widescreen_skate_lava(omObjData* camera) {
                 lo = st < lo ? st : lo;
                 hi = st > hi ? st : hi;
             }
-            middle = (lo + hi) * 0.5f;
+            // In whole units, so every two coordinates end exactly k times as far apart.
+            middle = (lo + hi) / 2;
             for (v = 0; v < count; v++) {
                 s16* st = axis == 0 ? &buffer[v].unk_08 : &buffer[v].unk_0A;
 
-                *st = (s16)(s32)(middle + (*st - middle) * k);
+                *st = (s16)(middle + (*st - middle) * (s32)k);
             }
         }
     }

@@ -151,6 +151,21 @@ func = "func_8004A890"
 before_vram = 0x8004A938
 text = "{ void mp_netplay_loader_sent(uint8_t*, recomp_context*); mp_netplay_loader_sent(rdram, ctx); }"
 
+# A board's three display lists hold 0x2004 commands each, as a minigame's do, in place of the 0x1000 omOvlGotoEx asks
+# for on a board (with 0x800 of the units at 0x800F6500 in place of a minigame's 0x1000: func_80060E20's sizes, which
+# func_8002B4C0 allocates each list by, from the board's heap). The game checks a list's room only as it draws models,
+# not sprites, and the engine adds commands to the game's own for the window's sides, so a board's frame came close to
+# 0x1000 by itself (31,504 of its 32,768 bytes on a plain board frame in a 4095x2160 window), and the 4 PLAYER GAME VS
+# screen and the roulette over it wrote past the list's end into the next heap block, which the game then crashed on
+# as it next allocated (HuMemMemoryAlloc). The 98 KB more come from the board's heap, of whose 1.7 MB DK's Jungle
+# Adventure left at least 460 KB free through a turn to that screen. Set here, where the lists are allocated, and not
+# in func_80060E20's stored sizes, which omOvlGotoEx compares with a board's on each overlay change to tell whether to
+# allocate them again.
+[[patches.hook]]
+func = "func_8002B4C0"
+before_vram = 0x8002B4C0
+text = "if (((ctx->r6 & 0xFFFF) == 0x800) && ((ctx->r7 & 0xFFFF) == 0x1000)) { ctx->r7 = 0x2004; }"
+
 # The survey (patches/survey.c): the overlay a script asked for, in place of the one the game goes to.
 [[patches.hook]]
 func = "omOvlGotoEx"
@@ -168,7 +183,7 @@ text = "{ void mp_survey_goto(uint8_t*, gpr*, gpr*, gpr*); mp_survey_goto(rdram,
 # rectangle's right edge onto its scissor's a pixel from it. The next frame's clear (func_80025658's fill rectangle of
 # the background's colour), under the text's 319, stayed inside 4:3, so the window's sides were never cleared and kept
 # what earlier frames left there: Bobsled Run's views, whose sky is the clear's dark blue, had flat white past 4:3's
-# sides, and Bowl Over's and Desert Dash's views, kept at 4:3, a still picture beside them.
+# sides, and Bowl Over's views, kept at 4:3, a still picture beside them.
 [[patches.hook]]
 func = "pfDrawFonts"
 before_vram = 0x800625BC
@@ -257,6 +272,19 @@ text = "{ void mp_hud_side_sprites(uint8_t*, gpr, int32_t, gpr, gpr, int32_t); m
 func = "func_800FA96C_BobsledRun"
 before_vram = 0x800FAD4C
 text = "{ void mp_hud_bar(uint8_t*, gpr, int32_t, gpr, gpr, int32_t, int32_t, int32_t); mp_hud_bar(rdram, (gpr)(int32_t)0x800FFAD4, 2, (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800ED60C), (gpr)(int32_t)0x800EE330, 0xC, 0x58, 0x80); }"
+
+# Tug o' War's sun, a list of one texture rectangle per texel row that func_800FAE90_TugOWar builds at a0 and ends
+# with v1 at its end command (after it, before it restores ra), unpaired from the last frame's while its rows change
+# size (src/game/tug_o_war_sun.cpp says why).
+[[patches.hook]]
+func = "func_800FAE90_TugOWar"
+before_vram = 0x800FAE90
+text = "{ void mp_tug_sun_start(uint8_t*, gpr); mp_tug_sun_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_800FAE90_TugOWar"
+before_vram = 0x800FB6D8
+text = "{ void mp_tug_sun_end(uint8_t*, gpr); mp_tug_sun_end(rdram, ctx->r3); }"
 
 # A screen wipe past 4:3 (lib/mario-party-engine/src/wipe.cpp says how): the wipe module's whole-screen rectangle
 # (func_800728F4(gfx, alpha), out through 0x800729C0), and a shape wipe (func_8007420C(gfx, size, alpha)): its size, a
@@ -384,6 +412,14 @@ func = "func_800FAEE8_PiranhasPursuit"
 before_vram = 0x800FB030
 text = "{ void widescreen_piranhas_trees(uint8_t*, recomp_context*); ctx->r4 = ctx->r19; widescreen_piranhas_trees(rdram, ctx); }"
 
+# Piranha's Pursuit's jungle backdrop carried on smoothly (patches/widescreen.c, widescreen_piranhas_backdrop): its
+# object's frame function, with x in f20 and s1 at the two sprite groups, just before it places them. s1 is then the
+# patch's groups, in the order to draw, and f20 x floored; the game's registers are kept around the call.
+[[patches.hook]]
+func = "func_800FAEE8_PiranhasPursuit"
+before_vram = 0x800FB4FC
+text = "{ void widescreen_piranhas_backdrop(uint8_t*, recomp_context*); recomp_context saved = *ctx; ctx->f12.fl = ctx->f20.fl; widescreen_piranhas_backdrop(rdram, ctx); gpr order = ctx->r2; *ctx = saved; ctx->r17 = order; float x = ctx->f20.fl; int whole = (int)x; if ((float)whole > x) whole--; ctx->f20.fl = (float)whole; }"
+
 # Piranha's Pursuit's obstacles shown out to a wide picture's edges (patches/widescreen.c,
 # widescreen_piranhas_obstacle_reach): their frame function, as it compares an obstacle's distance from the scroll (f0)
 # with the 1300 past which it hides it (f2). The game's registers are kept around the call.
@@ -392,9 +428,10 @@ func = "func_800FBE00_PiranhasPursuit"
 before_vram = 0x800FC0D4
 text = "{ void widescreen_piranhas_obstacle_reach(uint8_t*, recomp_context*); recomp_context saved = *ctx; widescreen_piranhas_obstacle_reach(rdram, ctx); float reach = ctx->f0.fl; *ctx = saved; ctx->f2.fl = reach; }"
 
-# Limbo Dance's scenery copied a ring's width away (patches/widescreen.c, widescreen_limbo_scenery): its sprite list's
-# setup, asked for 9 more places as it starts (the length in a0) and with them marked used once it has made them; the
-# setup once it has made the props, as it returns; the frame function once its loop has moved those that fell behind;
+# Limbo Dance's scenery copied a ring's width away and its course a copy at each end (patches/widescreen.c,
+# widescreen_limbo_scenery): its sprite list's setup, asked for 9 more places as it starts (the length in a0) and with
+# them marked used once it has made them; the setup once it has made the props, as it returns, its object (the
+# course's) in s3; the frame function once its loop has moved those that fell behind;
 # and the end of a sprite, which turns away a copy's (a0, -1 for none) so its torch's lists aren't freed twice.
 [[patches.hook]]
 func = "func_800FB93C_LimboDance"
@@ -409,7 +446,7 @@ text = "{ void widescreen_limbo_sprites_made(uint8_t*, recomp_context*); recomp_
 [[patches.hook]]
 func = "func_800FA418_LimboDance"
 before_vram = 0x800FB004
-text = "{ void widescreen_limbo_scenery_copied(uint8_t*, recomp_context*); recomp_context saved = *ctx; widescreen_limbo_scenery_copied(rdram, ctx); *ctx = saved; }"
+text = "{ void widescreen_limbo_scenery_copied(uint8_t*, recomp_context*); recomp_context saved = *ctx; ctx->r4 = ctx->r19; widescreen_limbo_scenery_copied(rdram, ctx); *ctx = saved; }"
 
 [[patches.hook]]
 func = "func_800FB058_LimboDance"
@@ -455,8 +492,9 @@ func = "func_800FB238_MushroomMixup"
 before_vram = 0x800FB9E8
 text = "{ void widescreen_blooper_gone(uint8_t*, recomp_context*); recomp_context saved = *ctx; ctx->r4 = ctx->r18; ctx->r5 = ctx->r19; ctx->r6 = ctx->r3; widescreen_blooper_gone(rdram, ctx); saved.r3 = ctx->r2; *ctx = saved; }"
 
-# Paddle Battle's river: its four water sections moved so their edges meet (patches/paddle_battle.c), once its setup
-# (func_800FBC00_PaddleBattle) has placed the last, with its object in s2. The game's registers are kept around the call.
+# Paddle Battle's river: its four water sections moved so their edges meet, and the joins of its waters and of its
+# grounds made exact (patches/paddle_battle.c), once its setup (func_800FBC00_PaddleBattle) has placed the last, with
+# its object in s2. The game's registers are kept around the call.
 [[patches.hook]]
 func = "func_800FBC00_PaddleBattle"
 before_vram = 0x800FBE14
@@ -518,6 +556,75 @@ text = "{ gpr mp_model_push(uint8_t*, gpr, int32_t, gpr, int32_t, gpr, int32_t);
 func = "func_8002D614"
 before_vram = 0x8002DA80
 text = "{ void mp_model_pop(uint8_t*, gpr); mp_model_pop(rdram, (gpr)(int32_t)0x800F37DC); }"
+
+# Crane Game's claw shadow, drawn on what lies under the claw as each of its parts again (a decal at the part's matrix
+# of the queue), tagged as that part (lib/mario-party-engine/src/model_ids.cpp, mp_model_again, says why).
+# func_800FC0A0_CraneGame draws the parts of the model in s5 (a1), its part number in s3: each part's gSPMatrix of the
+# matrix at 0x44 of its queue entry (its place in its layer's queue at 0x12 of its 0x5C bytes at the model's 0x80, its
+# layer at the model's 0x28) is already in the list (s2, past it) at 0x800FC280, where the part wasn't left out for lying
+# outside the shadow, its matrix in s1. The tag goes in before that command, and its display list is in by 0x800FC494.
+[[patches.hook]]
+func = "func_800FC0A0_CraneGame"
+before_vram = 0x800FC280
+text = "{ gpr mp_model_again(uint8_t*, gpr, int32_t, gpr, int32_t, gpr, int32_t); int32_t place = (int16_t)MEM_H(0x12, (gpr)(int32_t)MEM_W(0x80, ctx->r21) + (gpr)(int32_t)((int32_t)ctx->r19 * 0x5C)); for (int32_t layer = 0; layer < (int32_t)MEM_BU(0x28, ctx->r21); layer++) place += MEM_BU(layer, (gpr)(int32_t)0x800C3500); gpr matrix = ctx->r18 - 8; uint32_t word0 = MEM_W(0, matrix); uint32_t word1 = MEM_W(4, matrix); gpr at = mp_model_again(rdram, matrix, place, ctx->r17, (int32_t)MEM_W(0, (gpr)(int32_t)0x800F3848), (gpr)(int32_t)MEM_W(0, (gpr)(int32_t)0x800F37E0), MEM_HU(0, (gpr)(int32_t)0x800F50BA) * 8); if (at != matrix) { MEM_W(0, at) = word0; MEM_W(4, at) = word1; ctx->r18 = at + 8; } }"
+
+[[patches.hook]]
+func = "func_800FC0A0_CraneGame"
+before_vram = 0x800FC494
+text = "{ gpr mp_model_again_pop(uint8_t*, gpr); ctx->r18 = mp_model_again_pop(rdram, ctx->r18); }"
+
+# Coin Block Bash's effects (the coins that burst from a block, puffs, sparks, chips and shadows) paired with their
+# own between the game's frames (lib/mario-party-engine/src/model_ids.cpp, mp_effect_push, says how).
+# func_80101748_CoinBlockBash draws its table of them (0x38 bytes each, from the word at 0x80103298), its slot in s3 and
+# its entry in s1, its place at 0x20: each slot's gSPMatrix at s0 from 0x801019B4, its display list at s2 after it, then
+# the next slot from 0x801019E8. The list (from the word at 0x8010325C) has 0xA0 bytes a slot, and a slot draws 24 at
+# most, so the tags fit. An effect goes at most 50 units a frame from where its step goes on to, a slot handed on to a
+# new one 70 or more.
+[[patches.hook]]
+func = "func_80101748_CoinBlockBash"
+before_vram = 0x801019B4
+text = "{ gpr mp_effect_push(uint8_t*, gpr, uint32_t, gpr, float, int32_t); ctx->r16 = mp_effect_push(rdram, ctx->r16, (0x15u << 8) | (uint32_t)(uint8_t)ctx->r19, ctx->r17 + 0x20, 60.0f, (int32_t)MEM_W(0, (gpr)(int32_t)0x800F3848)); ctx->r18 = ctx->r16 + 8; }"
+
+[[patches.hook]]
+func = "func_80101748_CoinBlockBash"
+before_vram = 0x801019E8
+text = "{ gpr mp_effect_pop(uint8_t*, gpr); ctx->r18 = mp_effect_pop(rdram, ctx->r18); }"
+
+# A course's parts tagged too (n64hub/mario-party-recomp#196): func_80029DB8, func_8002A0E4 and func_8002A92C draw a
+# minigame's course for a camera before the models' walk (func_8002A0E4 is ovlman.c's, through func_8001D8A0; Bobsled
+# Run's walls and track are its six models), each of the cells near the camera's view through func_8002D2CC, all at
+# one matrix. func_800247FC calls the course draw from 0x80024B4C and 0x80024B74 with the camera (s3) in a2, which the
+# draw doesn't read (0x800ED52C, whose matrix it draws at, is the frame's next free matrix, not a camera).
+# mp_model_course as each starts, with that camera, and mp_model_course_end before its one return.
+[[patches.hook]]
+func = "func_80029DB8"
+before_vram = 0x80029DB8
+text = "{ void mp_model_course(uint8_t*, int32_t); mp_model_course(rdram, (int32_t)(ctx->r6 & 0xFF)); }"
+
+[[patches.hook]]
+func = "func_80029DB8"
+before_vram = 0x8002A0DC
+text = "{ void mp_model_course_end(uint8_t*); mp_model_course_end(rdram); }"
+
+[[patches.hook]]
+func = "func_8002A0E4"
+before_vram = 0x8002A0E4
+text = "{ void mp_model_course(uint8_t*, int32_t); mp_model_course(rdram, (int32_t)(ctx->r6 & 0xFF)); }"
+
+[[patches.hook]]
+func = "func_8002A0E4"
+before_vram = 0x8002A77C
+text = "{ void mp_model_course_end(uint8_t*); mp_model_course_end(rdram); }"
+
+[[patches.hook]]
+func = "func_8002A92C"
+before_vram = 0x8002A92C
+text = "{ void mp_model_course(uint8_t*, int32_t); mp_model_course(rdram, (int32_t)(ctx->r6 & 0xFF)); }"
+
+[[patches.hook]]
+func = "func_8002A92C"
+before_vram = 0x8002ACFC
+text = "{ void mp_model_course_end(uint8_t*); mp_model_course_end(rdram); }"
 
 # Platform Peril's fallen platforms hidden once parked (patches/widescreen.c, widescreen_platform_parked): the end of
 # each of its platforms' two frame functions, with the platform's object in s2. The game's registers are kept around
@@ -600,3 +707,57 @@ text = "{ void cast_aways_item_gone_left(uint8_t*, recomp_context*); recomp_cont
 func = "func_800F76B8_CastAways"
 before_vram = 0x800F79BC
 text = "{ void cast_aways_item_spawned(uint8_t*, recomp_context*); recomp_context c = *ctx; c.r4 = ctx->r18; c.r5 = ctx->r19; cast_aways_item_spawned(rdram, &c); }"
+
+# Cast Aways' back row drawn in front of the near-left island past 4:3's left edge (n64hub/mario-party-recomp#190,
+# patches/cast_aways.c): omMain, once it has set an object's (s0) first model to its place, turn and scale, where
+# every object's path through its loop meets; only an object whose frame function (0x14) is the item's goes on.
+[[patches.hook]]
+func = "omMain"
+before_vram = 0x8005EACC
+text = "{ if ((uint32_t)MEM_W(0x14, ctx->r16) == 0x800F7A38u) { void cast_aways_item_drawn(uint8_t*, recomp_context*); recomp_context c = *ctx; c.r4 = ctx->r16; cast_aways_item_drawn(rdram, &c); } }"
+
+# Board Select's TV static at the size it has every other frame from the frame it shows (n64hub/mario-party-recomp#179).
+# On a board change, func_800FD804_AdventureModeSetup sets the static (the TV object's model[1]) to the object's own
+# scale, (0.45, 0.5, 0.45), shows it and sleeps 10 frames; the object's frame function, func_800FE68C, sets it to
+# 1.1 times the x scale, 0.495 each way, from the next frame on. For that one frame the static sits inside the TV's
+# dark plate, which hides the board's picture with no static in front of it. Once the game has set it (s1 is the
+# object: its models' indexes at the pointer at 0x40, its x scale at 0x30), this sets it again as the frame function
+# does.
+[[patches.hook]]
+func = "func_800FD804_AdventureModeSetup"
+before_vram = 0x800FDDFC
+text = "{ union { uint32_t u; float f; } s; s.u = (uint32_t)MEM_W(0x30, ctx->r17); s.f *= 1.1f; ctx->r4 = MEM_H(0x2, (gpr)(int32_t)MEM_W(0x40, ctx->r17)); ctx->r5 = ctx->r6 = ctx->r7 = (int32_t)s.u; func_80025830(rdram, ctx); }"
+
+# Desert Dash draws each player's sky, behind the half's 3D, as rows of texture rectangles in a list of its own (a0 is
+# the address of the half's list pointer, at 0x800FC608, each list 0x1000 bytes from func_800FA460_DesertDash), ended
+# by the gSPEndDisplayList it writes at s3 + 8. Its halves are widened to the window's sides (patches/widescreen.c), and
+# RT64 kept its rectangles, as wide as a half, in the 4:3 middle: the sky stopped short of the window's edges, the 3D on
+# beside it. The engine stretches the list's rectangles over the window as a picture's (mp_hud_list_picture_end), each
+# half's sky out to its widened half.
+[[patches.hook]]
+func = "func_800FB750_DesertDash"
+before_vram = 0x800FB750
+text = "{ void mp_hud_list_picture_start(uint8_t*, gpr); mp_hud_list_picture_start(rdram, ctx->r4); }"
+
+[[patches.hook]]
+func = "func_800FB750_DesertDash"
+before_vram = 0x800FBFB8
+text = "{ void mp_hud_list_picture_end(uint8_t*, gpr, uint32_t); mp_hud_list_picture_end(rdram, ctx->r19 + 8, 0x1000); }"
+
+# Tipsy Tourney's cover squares, 5 x 5 on each player's board, which the shell clears as it rolls over them. Each square
+# has a timer (an s16 at 0x800FB7B8, 25 a board, row by row): 0 while it is whole, then odd and counting up by 2 a frame
+# once the shell is on it (func_800F9718_TipsyTourney), and -1 from when it passes 54. func_800F9C48_TipsyTourney turns a
+# counting square's corners about its middle and pulls them in by 1 - t/54, so the last frame it shrinks at (t = 53) still
+# leaves it 1/54 of its size. A square at -1 then only has its corners' texture moved on by 0x600 in s, each frame in the
+# vertex buffer drawn that frame: its corners stay where they were left, a tiny turned square in each of the game's three
+# buffers (D_800F37DA of them, drawn in turn: from t = 49, 51 and 53), of another part of the texture. On a console that
+# was under a pixel; at a high resolution it is a speck a few pixels wide, gold over the picture, that changes size and
+# angle every frame. Here every corner of a cleared square goes to the square's middle, in every buffer at once, as the
+# game moves its texture (the square's part has its middle's x and z as floats at 0xC and 0x14, in s1; the board's model
+# is in s6, its first vertices at 0x4 and the buffers' from 0x8; the corner's original is in s0), so it draws nothing.
+# Every buffer, not only the one drawn that frame: when the game ends it reveals every square left and stops moving the
+# boards one frame after they are all cleared, which would leave the other two buffers' specks on show.
+[[patches.hook]]
+func = "func_800F9C48_TipsyTourney"
+before_vram = 0x800F9DD4
+text = "{ union { uint32_t u; float f; } x, z; x.u = (uint32_t)MEM_W(0xC, ctx->r17); z.u = (uint32_t)MEM_W(0x14, ctx->r17); gpr off = ctx->r16 - (gpr)(int32_t)MEM_W(0x4, ctx->r22); int n = MEM_BU(0, (gpr)(int32_t)0x800F37DA); for (int k = 0; k < n; k++) { gpr v = (gpr)(int32_t)MEM_W(0x8 + k * 4, ctx->r22) + off; MEM_H(0x0, v) = (int16_t)x.f; MEM_H(0x4, v) = (int16_t)z.f; } }"
