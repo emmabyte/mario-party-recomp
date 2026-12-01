@@ -28,7 +28,7 @@ if (APPLE)
     enable_language(OBJC OBJCXX)
 endif()
 
-# No fused multiply-adds anywhere in the program where the CPU has them (arm64, a Mac's), not only in the recompiled
+# No fused multiply-adds anywhere in the program where the CPU has them (arm64), not only in the recompiled
 # game (below): online play needs every computer to compute the same floats as an x86-64 one, which never fuses.
 if (CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64" OR CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffp-contract=off")
@@ -155,12 +155,10 @@ target_compile_options(RecompiledFuncs PRIVATE
 if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
     target_compile_options(RecompiledFuncs PRIVATE -march=nehalem)
 else()
-    # No fused multiply-adds where the CPU has them (arm64, a Mac's): the console rounds a multiply and an add each on
+    # No fused multiply-adds where the CPU has them (arm64): the console rounds a multiply and an add each on
     # its own, and online play needs every computer's game to compute the same floats as an x86-64 one does (which
     # nehalem never fuses).
     target_compile_options(RecompiledFuncs PRIVATE -ffp-contract=off)
-    # The microcode's vector unit's SSE, on NEON.
-    target_include_directories(RecompiledFuncs PRIVATE ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/thirdparty/sse2neon)
 endif()
 # A call to an undeclared function links to a trap in WebAssembly, so it is an error there (N64Recomp-web's funcs.h
 # declares every function the recompiled code calls).
