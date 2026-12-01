@@ -1,6 +1,10 @@
 Mario Party Recompiled's netplay server (alpha)
 ===============================================
 
+This archive: netplay-server (the server, for 64-bit Linux on the CPU in the archive's name: x64 for most PCs and
+VPSs, arm64 for a Raspberry Pi 3 or newer on a 64-bit OS or an ARM VPS), this how-to, netplay-server.service (systemd),
+Dockerfile and compose.yaml (Docker) and LICENSE.
+
 The server lets friends play online without a VPN or anyone forwarding a port: only the server needs a port the
 players can reach. It doesn't run the game and needs no ROM. It passes each player's buttons along, and every player
 still runs the game on their own computer. It holds one party of 2 to 4 players. The first player to join it hosts
@@ -34,6 +38,26 @@ As a service (starts on boot, restarts if it stops)
     journalctl -u netplay-server -f          # its log
 
 To change its port or player limit, edit ExecStart in the .service file (sudo systemctl edit --full netplay-server).
+
+In Docker
+---------
+Dockerfile and compose.yaml make an image of the netplay-server beside them, with nothing else in it. In this folder:
+
+    docker compose up -d                     # builds the image and starts it; it restarts with Docker
+    docker compose logs -f                   # its log
+    docker compose exec netplay-server netplay-server ctl players      # admin commands
+
+For a password, put MP_NETPLAY_SERVER_PASSWORD=our secret in a file named .env in this folder before `up`. Options go
+in compose.yaml's command. Without compose:
+
+    docker build -t netplay-server .
+    docker run -d --name netplay-server --restart unless-stopped -p 7845:7845/udp \
+        -e MP_NETPLAY_SERVER_PASSWORD="our secret" netplay-server
+    docker exec netplay-server netplay-server ctl players
+
+The UDP port still needs opening in the firewall as above. Docker can hide the players' own addresses from the server
+(it then sees them all coming from Docker's), which `ban` keeps out by: with `network_mode: host` in compose.yaml (or
+`--network host` for docker run, without -p) it sees them as they are.
 
 Admin commands
 --------------

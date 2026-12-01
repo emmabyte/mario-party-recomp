@@ -1,4 +1,5 @@
-# Checks and builds, on Windows and Linux; nothing is deployed or released.
+# Checks and builds, on Windows and Linux; nothing is deployed or released (the netplay server's archives are kept as
+# the run's artifacts, below).
 # The ROM is user-supplied and never in git or CI, so RecompiledFuncs/ (generated from it) doesn't exist here: CI builds
 # every library and every object file of the program except the one that includes that output, and stops short of
 # linking. The patches need no ROM: they are compiled against lib/marioparty's headers and recompiled with syms/, on Linux.
@@ -269,3 +270,35 @@ jobs:
       - name: sccache stats
         if: always() && steps.sccache.outcome == 'success'
         run: sccache --show-stats
+
+  # The netplay server's release archives (tools/release_server.sh), Linux x64 and arm64: it needs no ROM, so CI builds
+  # them whole, tries each (arm64's under qemu-user) and keeps them as the run's artifacts. Not from the engine's CI:
+  # the server holds nothing of the engine.
+  server:
+    if: ${{ !inputs.engine-ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the arm64 cross compiler and qemu-user
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-aarch64-linux-gnu qemu-user-static
+      - name: Build and try both
+        run: tools/release_server.sh
+      - name: The image of the Dockerfile the archives carry
+        run: |
+          dir=$(mktemp -d)
+          tar -C "$dir" -xzf out/*-server-linux-x64.tar.gz
+          docker build -t netplay-server "$dir"
+          docker run -d --name netplay-server netplay-server
+          sleep 1
+          docker exec netplay-server netplay-server ctl players
+          docker stop netplay-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netplay-server
+          path: out/*-server-linux-*.tar.gz
+          if-no-files-found: error

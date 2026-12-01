@@ -1,0 +1,17 @@
+# The netplay server with Docker Compose (SERVER.txt, "In Docker"), from the server's release, unpacked:
+#
+#     docker compose up -d                                    # builds the image from Dockerfile, starts it
+#     docker compose exec netplay-server netplay-server ctl players
+#     docker compose logs -f
+#
+# The password, if it has one, goes in a file named .env beside this one: MP_NETPLAY_SERVER_PASSWORD=our secret
+services:
+  netplay-server:
+    build: .
+    image: netplay-server
+    restart: unless-stopped
+    ports:
+      - "7845:7845/udp"
+    environment:
+      MP_NETPLAY_SERVER_PASSWORD: ${MP_NETPLAY_SERVER_PASSWORD:-}
+    # Options: command: ["--port", "7845", "--max-players", "2"]

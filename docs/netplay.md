@@ -109,9 +109,10 @@ its players so that only the server needs a port the others can reach: a VPS, or
 forwarded. It knows nothing of the game and needs no ROM. Each copy still runs the game and the session, and the
 server only relays: a guest's packets to the host, the host's to each guest, as they come. `relay_protocol.h` is what
 the two speak and `server.cpp`'s header how to run it; `dist/server/SERVER.txt` is the admin's how-to, shipped in its
-release with a systemd unit (`tools/release_server.sh` builds that release: a static binary for x86-64 and arm64,
-named after the game's release it ships with; a copy that speaks another version of the relay protocol is turned away
-as it joins).
+release with a systemd unit and a Dockerfile and compose.yaml (`tools/release_server.sh` builds that release: a static
+binary for x86-64 and arm64, each tried as it is built, named after the game's release it ships with; a copy that
+speaks another version of the relay protocol is turned away as it joins). `tools/release.sh publish` puts both archives
+in the game's GitHub release, and CI's `server` job builds them on every PR, as its artifacts.
 
 A server holds one party. In Online Play's **Play on a Server** a player types the server's address and its password;
 the server takes them as the party's host if no one hosts yet, and as a guest otherwise, and the party opens as if

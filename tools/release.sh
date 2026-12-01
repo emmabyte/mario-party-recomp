@@ -7,8 +7,8 @@
 #     tools/release.sh linux     # Linux with Docker: out/<name>-linux-x64.tar.gz
 #     tools/release.sh boot windows   # Git Bash on Windows: boots that archive from a new folder, out/boot-windows
 #     tools/release.sh boot linux     # Linux with Docker: the same for the Linux archive, out/boot-linux
-#     tools/release.sh publish [--prerelease]   # both archives, built from this commit: the GitHub release (gh
-#                                               # signed in), marked a prerelease with --prerelease
+#     tools/release.sh publish [--prerelease]   # both archives and the netplay server's, built from this commit:
+#                                               # the GitHub release (gh signed in), a prerelease with --prerelease
 #
 # One release carries every change merged since the last: each change's PR adds what the player gets to
 # releases/next.md, and a release is a PR titled "Release v<version>" that bumps version_string in src/main/main.cpp and
@@ -36,6 +36,8 @@
 # Either build can come from elsewhere: with WINDOWS_BUILD naming a folder that holds a Release build of
 # MarioPartyRecompiled from this commit (a cross-build, say), windows packs that instead of building, and run inside a
 # container of tools/docker/Dockerfile.linux's image (where there is no Docker), linux builds right there.
+# The netplay server's archives (Linux x64 and arm64) are tools/release_server.sh's, which needs no ROM, Docker or
+# Windows: publish asks for both, built from the same commit (each has its .commit, and is tried as it is built).
 # Both hold assets/ (the launcher's), recompcontrollerdb.txt, LICENSE and online play's launchers and how-to
 # (dist/netplay: host and join, .bat on Windows and .sh on Linux, and ONLINE.txt) beside the program, which works from its own
 # folder when it is started from another (src/main/main.cpp).
@@ -170,13 +172,18 @@ publish)
     [ ! -e releases/next.md ] || { echo "releases/next.md is still there: move it to $notes in the release's PR" >&2; exit 1; }
     ! gh release view "$tag" > /dev/null 2>&1 || { echo "release $tag exists: bump version_string first" >&2; exit 1; }
     files=("out/$name-windows-x64.zip" "out/$name-linux-x64.tar.gz")
+    servers=("out/$name-server-linux-x64.tar.gz" "out/$name-server-linux-arm64.tar.gz")
+    for f in "${servers[@]}"; do
+        [ -f "$f" ] || { echo "no $f: run tools/release_server.sh first" >&2; exit 1; }
+        [ "$(cat "$f.commit" 2> /dev/null)" = "$commit" ] || { echo "$f wasn't built from $commit" >&2; exit 1; }
+    done
     for f in "${files[@]}"; do
         [ -f "$f" ] || { echo "no $f: run tools/release.sh windows and linux first" >&2; exit 1; }
         [ "$(cat "$f.commit" 2> /dev/null)" = "$commit" ] || { echo "$f wasn't built from $commit" >&2; exit 1; }
         [ "$(cat "$f.booted" 2> /dev/null)" = "$(sha256sum "$f" | cut -d' ' -f1)" ] ||
             { echo "$f hasn't booted: run tools/release.sh boot windows and linux first" >&2; exit 1; }
     done
-    gh release create "$tag" "${files[@]}" --target "$commit" --title "Mario Party: Recompiled $tag" \
+    gh release create "$tag" "${files[@]}" "${servers[@]}" --target "$commit" --title "Mario Party: Recompiled $tag" \
         --notes-file "$notes" "${kind[@]}"
     ;;
 *)
