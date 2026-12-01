@@ -19,7 +19,7 @@
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
 
-#include "../netplay/netplay.h"
+#include "../../lib/mario-party-engine/src/netplay/netplay.h"
 
 #define SDL_MAIN_HANDLED
 #ifdef _WIN32
@@ -102,7 +102,7 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
 // in each port a pad is plugged into: the game offers players for those ports alone. Each has a Rumble Pak in it, which
 // the game starts with osMotorInit and shakes with __osMotorAccess (the runtime's, to that port's pad): with no pak the
 // runtime's osMotorInit answers PFS_ERR_NOPACK and the game never rumbles.
-// During a netplay replay the ports are the recording's (src/netplay/core), which notes the ports this answers.
+// During a netplay replay the ports are the recording's (lib/mario-party-engine's src/netplay/core), which notes the ports this answers.
 ultramodern::input::connected_device_info_t get_connected_device_info(int controller_num) {
     bool unassigned = recompinput::players::get_number_of_assigned_players() == 0;
     bool connected = (unassigned && (controller_num == 0 || (size_t)controller_num < recompinput::get_detected_controller_count())) ||
@@ -376,6 +376,8 @@ RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
 }
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
+// src/netplay/mario_party.cpp: netplay (lib/mario-party-engine's src/netplay) with this game's GameSpec.
+void mario_party_netplay_init(const ultramodern::input::callbacks_t& callbacks, const std::string& version);
 gpr get_entrypoint_address();
 
 // The game's entry, after the runtime has read the save and before the game reads it: an online session's handshake
@@ -457,7 +459,7 @@ static std::string game_thread_name(const OSThread* t) {
 // needs nobody at the window. Needs the ROM already stored.
 static bool autoboot = false;
 
-// Online Play's screens (src/netplay/online_screens.cpp), where a party is hosted or joined and starts the game once
+// Online Play's screens (lib/mario-party-engine's src/netplay/online_screens.cpp), where a party is hosted or joined and starts the game once
 // everyone is ready.
 static void open_online_play() {
     const recomp::GameEntry& game = supported_games[0];
@@ -476,7 +478,7 @@ static void open_online_play() {
     });
 }
 
-// Back from a party that ended (src/netplay/restart.cpp started the program again): Online Play on the launcher's
+// Back from a party that ended (lib/mario-party-engine's src/netplay/restart.cpp started the program again): Online Play on the launcher's
 // first frame, saying why, and the lobby again when the host took everyone back to it.
 static bool returning_online = false;
 static std::string return_reason;
@@ -506,7 +508,7 @@ void on_launcher_init(recompui::LauncherMenu* menu) {
     const recomp::GameEntry& game = supported_games[0];
     auto game_options_menu = menu->init_game_options_menu(game.game_id, game.mod_game_id, game.display_name, game.thumbnail_bytes);
     // RecompFrontend's options, with Online Play after Start Game: its screens, where a party is hosted or joined and
-    // starts the game once everyone is ready (src/netplay/online_screens.cpp).
+    // starts the game once everyone is ready (lib/mario-party-engine's src/netplay/online_screens.cpp).
     game_options_menu->add_start_game_or_load_rom_option();
     if (mp_netplay::available()) {
         game_options_menu->add_option("Online Play", open_online_play);
@@ -661,7 +663,7 @@ int main(int argc, char** argv) {
         .get_connected_device_info = get_connected_device_info,
     };
 
-    mp_netplay::init(input_callbacks, version_string);
+    mario_party_netplay_init(input_callbacks, version_string);
     returning_online = mp_netplay::available() && mp_netplay::returning(return_reason, return_lobby);
 
     ultramodern::events::callbacks_t thread_callbacks{

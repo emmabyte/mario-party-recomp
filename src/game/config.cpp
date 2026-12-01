@@ -10,7 +10,7 @@
 #include "util/file.h"
 #include "../../lib/mario-party-engine/src/board_options.h"
 #include "marioparty.h"
-#include "../netplay/netplay.h"
+#include "../../lib/mario-party-engine/src/netplay/netplay.h"
 
 void marioparty::init_config() {
     std::filesystem::path app_dir = recompui::file::get_app_folder_path();

@@ -5,18 +5,24 @@ and every copy of the game reads the same four controllers on the same frame. Th
 same inputs into the same RDRAM, frame for frame, so the first part here is the test of that: a recording of a
 session's inputs and RDRAM hashes, and its replay.
 
-The code is in two parts:
+The code the three Mario Party recomps share is `lib/mario-party-engine`'s `src/netplay` (its `netplay.h` says how a
+game uses it):
 
-- `src/netplay/core`, which knows no game: record and replay, the lockstep session over UDP with its handshake, and
-  the hash of the game state. A game gives it three things (`netplay_core.h`'s `Game`): how many pad samples a frame
-  reads, the ranges of RDRAM that hold its state, and its identity, the lines two copies must share to play alike.
+- `core/`, which knows no game: record and replay, the lockstep session over UDP with its handshake, and the hash of
+  the game state. A game gives it three things (`netplay_core.h`'s `Game`): how many pad samples a frame reads, the
+  ranges of RDRAM that hold its state, and its identity, the lines two copies must share to play alike.
   `netplay_core.cpp`'s header lists the environment variables, and `session.cpp`'s says how a session goes.
-- `src/netplay/mario_party.cpp`, Mario Party's side: the pad ring, the clocks and threads below, the state's ranges
-  and the identity (the ROM, the build and its commit, the mods enabled, Board Movement and Map Scrolling).
+- `hudson.cpp`, the engine's side, the same in each game: the pad ring, the clocks and threads below, the state's
+  ranges and the identity (the ROM, the build and its commit, the mods enabled, Board Movement and Map Scrolling), at
+  the addresses a game's `GameSpec` gives. And the Online Play screens and Online tab (`online_screens.cpp`,
+  `online_tab.cpp`), and `restart.cpp`.
 
-The `MP_NETPLAY` CMake option (on by default) builds it; off, `src/netplay/off.cpp` answers us.toml's hooks as they
-answer when nothing runs. Built in, nothing runs until one of the environment variables starts a recording, a replay
-or a session.
+This game's is `src/netplay/mario_party.cpp`, its `GameSpec` (where it keeps each of those, by the decomp's symbols)
+and the tests' list of minigames, and us.toml's hooks, at its own functions.
+
+The `MP_NETPLAY` CMake option (the engine's `netplay.cmake`, on by default) builds it; off, the engine's `off.cpp`
+answers us.toml's hooks as they answer when nothing runs. Built in, nothing runs until Online Play or one of the
+environment variables starts a recording, a replay or a session.
 
 ## Where the game is fed
 
@@ -29,7 +35,7 @@ or a session.
 - `rand8`, the game's random number generator (`src/engine/ovlman.c`), is an LCG in RDRAM, so it repeats with the
   inputs.
 - The game's logic also reads three clocks that run in real time, which no two computers share. During a session each
-  runs by the frame instead (us.toml's hooks, `src/netplay/mario_party.cpp`'s header):
+  runs by the frame instead (us.toml's hooks, the engine's `src/netplay/hudson.cpp`'s header):
   - the VI count (`D_800F383C`), which the Mini-Game House, the press Start screen and the sound effects' timers read,
     is two a frame; the main loop and the swap chain, which wait on it, read the VIs that really passed;
   - the count of frames drawn (`D_800F3758`) is the frame's number;
@@ -55,19 +61,19 @@ or a session.
   performance meter, the sound driver's data and heap, the Rumble Paks' state, the stacks of the processes that are
   alive, below where each sleeps being what was left there, and the display lists the logic writes for each frame,
   which the game only draws (a wipe puts in them the address of the frame buffer the swap chain chose as real time
-  passed) (`mario_party.cpp`'s `excluded` and `state_ranges`).
+  passed) (`mario_party.cpp`'s `excluded`, the engine's `hudson.cpp`'s `state_ranges`).
 - During a replay the ports with a controller are the recording's (`get_connected_device_info`, `src/main/main.cpp`).
 
 ## Playing a session
 
 Two to four players, each on their own computer with the same ROM, the same build, the same mods enabled and the same
 Board Movement and Map Scrolling. One hosts; the others join the host. The launcher's **Online Play** opens its
-screens (`src/netplay/online_screens.cpp`): Host a Party, or Join a Party at the host's address, then the party, a
+screens (`lib/mario-party-engine`'s `src/netplay/online_screens.cpp`): Host a Party, or Join a Party at the host's address, then the party, a
 lobby where the handshake runs before the game starts (`netplay::lobby_open`, `core/session.cpp`). It shows each
 player as they join, with their name, their round trip to the host and whether they're ready; once everyone is, the
 host's Let's Party! settles how many play and starts the game everywhere; Leave leaves it. The settings' Online tab
-(`src/netplay/online_tab.cpp`) keeps the name, the host's port and the address last joined. The environment starts one too,
-for the tests (`src/netplay/core/netplay_core.cpp` lists the variables), and a release carries `dist/netplay`'s
+(the engine's `src/netplay/online_tab.cpp`) keeps the name, the host's port and the address last joined. The environment starts one too,
+for the tests (the engine's `src/netplay/core/netplay_core.cpp` lists the variables), and a release carries `dist/netplay`'s
 `host` and `join` scripts (`.bat` on Windows, `.sh` on Linux) that set it, and `ONLINE.txt`, the players' how-to.
 
 ```sh
@@ -128,17 +134,17 @@ seconds) doesn't end it. The game waits for it, as for any late player, and the 
 next (Game's `ask_left`), while the other guests are told why they wait (`KIND_NOTICE`, Game's `show_notice`). A guest
 that had only gone quiet and is heard again plays on. Computer plays: the host plays on with that player's inputs empty
 from the first frame it lacks, and each frame's `left` mask (carried in the frames the host sends and in recordings)
-has the game make that player a computer player (`mario_party.cpp`'s take_over_left). Back to lobby: every copy goes
+has the game make that player a computer player (the engine's `hudson.cpp`'s take_over_left). Back to lobby: every copy goes
 back to Online Play, the host into its lobby with Resume Party (the party as it was at the last scene's start) and the
 guests joining it again. A player who left can join the session again, by joining the host as at the start, while the
 game waits for them or once a computer plays for them: the host's hello says the session is in progress, the copy's
 game plays for itself until it has the host's party save (its own when that is the same), and every copy resyncs to
 that save at the same frame, the joining copy taking it up as a resumed party is (at the first frame its game could be
 saved at) and the player's character given back to them (Game's `give_back`). `NETPLAY_TEST_REJOIN` has the session
-test start player 2 again after it leaves; `MP_NETPLAY_TEST_LEFT_CHOICE=wait` leaves the host's question open. While a frame waits for the others, RT64 would present nothing new (it presents when the screen changes), so the question and notices drawn over the game would neither show nor take input: the VI's divot bit, which RT64 doesn't draw by, changes at each VI meanwhile so that it presents the last picture again (`mario_party.cpp`'s hold_screen, Game's `hold_screen`). A joining copy holds its game at the first frame it could take the save up at until the save has come (`join_wait`), as the whole of a save is taken up only from the game's start. A host that leaves (its goodbye, or quiet for 15 seconds) ends its guests' sessions, and
+test start player 2 again after it leaves; `MP_NETPLAY_TEST_LEFT_CHOICE=wait` leaves the host's question open. While a frame waits for the others, RT64 would present nothing new (it presents when the screen changes), so the question and notices drawn over the game would neither show nor take input: the VI's divot bit, which RT64 doesn't draw by, changes at each VI meanwhile so that it presents the last picture again (the engine's `hudson.cpp`'s hold_screen, Game's `hold_screen`). A joining copy holds its game at the first frame it could take the save up at until the save has come (`join_wait`), as the whole of a save is taken up only from the game's start. A host that leaves (its goodbye, or quiet for 15 seconds) ends its guests' sessions, and
 Resume Party picks the party up again. A session that ends for a reason (copies that differ, the host gone, a desync it
 can't resync) goes back to Online Play, which says why: the game can't be unloaded as it runs, so the program starts
-again in its launcher (src/netplay/restart.cpp, Game's `back_to_menu`). For the tests (`MP_NETPLAY_NO_MESSAGES`), it
+again in its launcher (the engine's src/netplay/restart.cpp, Game's `back_to_menu`). For the tests (`MP_NETPLAY_NO_MESSAGES`), it
 ends instead, printing why; `MP_NETPLAY_TEST_LEFT_CHOICE` (computer or lobby) answers the host's question at once, and
 `MP_NETPLAY_TEST_LEAVE=<frame>[:<player>]` has a copy leave at a frame.
 
@@ -190,11 +196,13 @@ goes.
 ## Snapshots
 
 A snapshot is the game at a frame, for a copy to take up and play on from: RDRAM and the patches' memory past it
-(16 MB), the overlays loaded, the EEPROM, and what of the game the runtime keeps natively (`mario_party.cpp`'s
+(16 MB), the overlays loaded, the EEPROM, and what of the game the runtime keeps natively (the engine's `hudson.cpp`'s
 `extra_state`). It can be taken only where all of the game's state is in them: in the first frames of a scene, before
 any of its processes has started (`can_snapshot`), since a process that has run keeps its locals on a native thread's
-stack. Each thread's native context stays the taking copy's own: `take_up` finds the game's threads by their own
-fields (priority, id, state, queue links and stack in RDRAM), not by what the pointer looks like, since a snapshot
+stack, but for those the game keeps for good, each a loop that sleeps a frame at a time (`kept_processes`), and only
+once each of those has started. Each thread's native context stays the taking copy's own: `take_up` finds the game's
+threads by their own fields (priority and id, not both 0, state, queue links and stack in RDRAM), not by what the
+pointer looks like, since a snapshot
 can come from Windows, macOS or Linux, whose heaps lie at quite different addresses. `MP_NETPLAY_SNAPSHOT=<n>` in a replay writes one at
 frame n, and `MP_NETPLAY_RESTORE=<file>` in a replay of the same recording takes it up at the first frame it can (the
 fourth after power-on) and replays on from there: a 12,000-frame recording taken up at two of its hub's scenes played

@@ -10,7 +10,7 @@
 #include "recomp.h"
 #include "librecomp/overlays.hpp"
 #include "librecomp/helpers.hpp"
-#include "../netplay/netplay.h"
+#include "../../lib/mario-party-engine/src/netplay/netplay.h"
 
 namespace mp_display_list {
     float picture_aspect();
