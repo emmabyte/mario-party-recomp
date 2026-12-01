@@ -1,5 +1,5 @@
 # The netplay server (server.cpp): a project of its own, since it needs nothing of the game, its ROM or its
-# recompilation, so it builds anywhere, CI included. tools/release_server.sh builds the release's.
+# recompilation, so it builds anywhere, CI included. tools/release_server.sh builds the release's (and CI's server job).
 #
 #     cmake -S src/netplay/server -B build/server -DCMAKE_BUILD_TYPE=Release && cmake --build build/server
 cmake_minimum_required(VERSION 3.16)
