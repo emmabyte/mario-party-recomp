@@ -686,8 +686,10 @@ namespace {
             uint64_t v = 0;
             if (same_thread(rdram, ram, at)) {
                 memcpy(&v, rdram + at + 0x20, 8);
-            } else if (snap_word(ram, at + 0x04) != 0 || snap_word(ram, at + 0x14) != 0) {
-                cleared++; // a thread (a priority or an id, not only data shaped like one) this copy hasn't
+            } else if (snap_word(ram, at + 0x04) > 0) {
+                // A thread this copy hasn't: one with a priority, not only data shaped like one (an OSTask with its
+                // ucode where a context would be has priority 0, as does a run of string pointers), which keeps its bytes.
+                cleared++;
             } else {
                 continue;
             }
