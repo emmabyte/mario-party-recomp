@@ -52,7 +52,8 @@ environment variables starts a recording, a replay or a session.
   reads the tune (Mario Bandstand) gets to it: during a session that frame's retraces go on until the player has the
   bank, and the frames after it have as many fewer.
   A board's background is loaded a piece at a time by two threads (`src/48D90.c`), and the board takes the finished
-  pieces each frame without waiting: during a session each piece the board sends them is finished before it goes on.
+  pieces each frame without waiting: during a session each piece the board sends them is finished before it goes on
+  (`patches/background.c`'s `tile_slot`, which replaces the game's send, calls the engine's `mp_netplay_loader_wait`).
 - At each frame's start the heaps' free blocks are zeroed: a block keeps what was last written to it, some of that was
   written as real time passed (the sound library, called from a process, leaves what it read on the process's stack),
   and a block allocated again starts with it.

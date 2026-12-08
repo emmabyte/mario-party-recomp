@@ -38,7 +38,8 @@ renamed = [
 #   took in real time (2 to 4), which it makes the sound of before the frame goes on (the scheduler starting each sound
 #   task at once rather than at the next VI), rather than from the VI handler, and makes as many samples at each as a console
 #   playing in time would, rather than as many as the sound still queued on this computer asks for;
-# - a board's background loader finishes each piece the board sends it before the board goes on.
+# - a board's background loader finishes each piece the board sends it before the board goes on (not a hook here:
+#   patches/background.c's tile_slot, which replaces the game's send, calls mp_netplay_loader_wait).
 # With no session each hook returns at once, or hands back the value it was given.
 [[patches.hook]]
 func = "func_80013974"
@@ -140,18 +141,6 @@ text = "{ void mp_netplay_tune_bank(gpr, gpr); mp_netplay_tune_bank(ctx->r4, MEM
 func = "func_80013234"
 before_vram = 0x80013280
 text = "{ gpr mp_netplay_ai_length(uint8_t*, gpr); ctx->r2 = mp_netplay_ai_length(rdram, ctx->r2); }"
-
-# A board's background loader (func_8004A890, src/48D90.c): during a session, each piece it sends is waited for, on
-# the queue its finished pieces wait on (D_800D7FD8).
-[[patches.hook]]
-func = "func_8004A890"
-before_vram = 0x8004A930
-text = "{ void mp_netplay_loader_send(gpr); mp_netplay_loader_send(ctx->r5); }"
-
-[[patches.hook]]
-func = "func_8004A890"
-before_vram = 0x8004A938
-text = "{ void mp_netplay_loader_sent(uint8_t*, recomp_context*, gpr); mp_netplay_loader_sent(rdram, ctx, (int32_t)0x800D7FD8); }"
 
 # A board's three display lists hold 0x2004 commands each, as a minigame's do, in place of the 0x1000 omOvlGotoEx asks
 # for on a board (with 0x800 of the units at 0x800F6500 in place of a minigame's 0x1000: func_80060E20's sizes, which
