@@ -79,15 +79,19 @@ MP_NETPLAY_PEER=<host's address> ./MarioPartyRecompiled
 
 The handshake runs at the game's entry, before it reads its save (`mp_netplay::start`, from `src/main/main.cpp`):
 
-- Each guest's hello reaches the host, which gives it its player and says how many play.
+- Each guest's hello reaches the host, which gives it its player and says how many play. A guest is the player its
+  address has, whatever its packets say: once the session plays, a hello from any other address can only take the
+  place of a player who left (and only if its copy matches), never end the session or take a player's place. The host
+  answers an address once for each hello until that address echoes the host's clock back, so a packet with a forged
+  address draws one packet back, not a stream.
 - The copies compare what makes them play alike (the identity: ROM, build, mods, options); a copy that differs says
   what differs and quits.
 - The hellos carry clocks, and the host chooses the delay from the longest round trip it measures: a guest's frame
   waits for its inputs to reach the host and the whole frame to come back, so the delay covers a round trip and some
   for its jitter (`MP_NETPLAY_DELAY` on the host sets it instead). As the session plays the host keeps measuring, and
   the delay goes up at once when the connection gets worse and down a frame at a time after ten seconds in which it
-  could have, since a steady delay is easier to play with than one that keeps changing; `session.log` names each
-  change. `MP_NETPLAY_LATENCY_MS` (`session.cpp`) holds back each packet a copy sends, to test this on one computer.
+  could have, since a steady delay is easier to play with than one that keeps changing (and not for a minute to one
+  it went up from because frames waited, which the round trips didn't call for); `session.log` names each change. `MP_NETPLAY_LATENCY_MS` (`session.cpp`) holds back each packet a copy sends, to test this on one computer.
 - Every copy plays from the host's save: the host's hello carries it, and a guest writes it to `saves/netplay` and
   plays from there, its own save untouched.
 
@@ -195,7 +199,9 @@ A snapshot is the game at a frame, for a copy to take up and play on from: RDRAM
 any of its processes has started (`can_snapshot`), since a process that has run keeps its locals on a native thread's
 stack. Each thread's native context stays the taking copy's own: `take_up` finds the game's threads by their own
 fields (priority, id, state, queue links and stack in RDRAM), not by what the pointer looks like, since a snapshot
-can come from Windows, macOS or Linux, whose heaps lie at quite different addresses. `MP_NETPLAY_SNAPSHOT=<n>` in a replay writes one at
+can come from Windows, macOS or Linux, whose heaps lie at quite different addresses. A thread only the snapshot
+has gets no context at all (the game starts it afresh, as `after_take_up` does the board's loaders), never the other
+copy's pointer. `MP_NETPLAY_SNAPSHOT=<n>` in a replay writes one at
 frame n, and `MP_NETPLAY_RESTORE=<file>` in a replay of the same recording takes it up at the first frame it can (the
 fourth after power-on) and replays on from there: a 12,000-frame recording taken up at two of its hub's scenes played
 on to its end with every frame matching.

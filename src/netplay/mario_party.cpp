@@ -869,7 +869,9 @@ static void set_extra_state(const std::vector<uint8_t>& in) {
         for (int i = 0; i < 4 && at < in.size(); i++) v |= uint32_t(in[at++]) << (8 * i);
         return v;
     };
-    std::vector<uint32_t> overlays(take());
+    // As many overlay words as the bytes hold, at most, whatever the count says (a save from another copy).
+    uint32_t count = take();
+    std::vector<uint32_t> overlays(std::min<size_t>(count, (in.size() - std::min(at, in.size())) / 4));
     for (uint32_t& v : overlays) v = take();
     mp_overlays_reload(overlays);
     uint32_t eeprom_size = take();

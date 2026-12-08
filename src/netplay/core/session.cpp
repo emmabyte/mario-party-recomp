@@ -55,6 +55,11 @@
 // it up at the first frame its game could be saved at (join_now) and the player given back their character (the
 // resync's ports given back). A host that leaves ends its guests'.
 // Each whole frame also carries the VIs it took on the host (Frame's vis), for the game's sound to keep real time.
+//
+// What comes from the network is checked before it is kept: on the host a guest is the player its address has
+// (slot_for, rejoin_slot), whatever player its packets name, and an address that hasn't yet echoed the host's clock
+// back gets one hello for each of its own and nothing more; the frames a packet names are kept only within
+// FRAME_WINDOW of the first one still missing, and a save only up to MAX_SAVE_BYTES.
 
 #include "netplay_internal.h"
 #include "udp.h"
@@ -105,6 +110,11 @@ namespace {
     constexpr size_t MAX_IDENTITY = 800;
     constexpr size_t MAX_SAVE = 512; // a hello carries it whole
     constexpr uint8_t UNASSIGNED = 0xFF; // a guest's player before the host gives it one
+    // The frames a packet may name: from the first one still missing to this many past it, far more than the delay and
+    // a packet's frames ever reach, so no packet can make a copy keep frames without end.
+    constexpr uint32_t FRAME_WINDOW = 1024;
+    // The most a party save takes, whole: its 16 MB of RDRAM and the game's extra state.
+    constexpr uint32_t MAX_SAVE_BYTES = 32u * 1024 * 1024;
     using Inputs = std::array<Pad, MAX_SAMPLES>;
     using Whole = std::array<Inputs, PORTS>; // a frame's inputs, every player's
 
@@ -153,6 +163,10 @@ namespace {
         bool known = false;        // its address is known (the host's from the start; a guest's from its hello)
         bool identity_ok = false;  // its identity came, and matched
         bool saw_ours = false;     // it has this copy's identity
+        // On the host: a guest's hello has echoed a clock of this copy's, so it gets the host's packets where it says it
+        // is. Until then the host answers each of its hellos once and sends it nothing of its own accord, so a packet
+        // from a forged address draws one packet back to that address, not a stream of them.
+        bool answered = false;
         uint32_t ack = 0;          // the first frame of this copy's it still needs
         // A guest's inputs, as the host keeps them, by frame.
         std::vector<Inputs> inputs;
@@ -460,7 +474,7 @@ namespace {
         if (hosting) {
             for (int p = 0; p < PORTS; p++) {
                 const Remote& r = remotes[p];
-                bool present = p == 0 || r.known;
+                bool present = p == 0 || (r.known && r.answered);
                 w.u8(uint8_t((present ? 1 : 0) | ((p == 0 ? bool(local_ready) : r.ready) ? 2 : 0)));
                 w.u16(uint16_t(p == 0 || r.rtts_ms.empty() ? 0xFFFF : std::min(65534.0, median_rtt(r))));
                 put_name(w, p == 0 ? local_name : r.name);
@@ -666,11 +680,14 @@ namespace {
         return out;
     }
 
-    void check_identity(Remote& from, int who, const std::string& theirs) {
+    void turn_away(Remote& from, int who);
+
+    // Whether the other copy's identity matches this one's; one that doesn't is turned away.
+    bool check_identity(Remote& from, int who, const std::string& theirs) {
         std::string ours = identity.substr(0, MAX_IDENTITY);
         if (theirs == ours) {
             from.identity_ok = true;
-            return;
+            return true;
         }
         say("[netplay] player %d's copy differs from this one, so the two would play differently:\n", who + 1);
         auto a = lines(ours), b = lines(theirs);
@@ -687,15 +704,24 @@ namespace {
                 say("[netplay]   %s: none here, theirs%s\n", name.c_str(), value.c_str());
             }
         }
-        for (int i = 0; i < 10; i++) {
-            send_hello(from); // so the other copy can say what differs too
+        turn_away(from, who);
+        return false;
+    }
+
+    // A copy that can't play this session (its identity or its count of players differs): on the host, one joining
+    // again is turned away and the party goes on without it, and one in the lobby leaves it, which stays open for the
+    // others; otherwise the session ends. Its hellos go back so the other copy can say what differs too: ten to a
+    // copy that has answered the host's, one to an address that hasn't.
+    void turn_away(Remote& from, int who) {
+        for (int i = 0; i < (!hosting || from.answered ? 10 : 1); i++) {
+            send_hello(from);
         }
         if (hosting && handshaken && from.rejoining) {
-            from.rejoining = false; // a copy joining again that can't: the party goes on without it
+            from.rejoining = false;
             return;
         }
         if (hosting && in_lobby) {
-            drop_guest(who); // the lobby stays open for the others
+            drop_guest(who);
             return;
         }
         end_session(4);
@@ -840,6 +866,10 @@ namespace {
         uint32_t packed = r.u32();
         uint8_t back = r.u8();
         if (!r.ok || (resyncing && at == resync_at)) {
+            return;
+        }
+        if (raw > MAX_SAVE_BYTES || packed == 0 || packed > ZSTD_compressBound(raw)) {
+            say("[netplay] the host's save is of a size this copy doesn't take (%u bytes, %u packed)\n", raw, packed);
             return;
         }
         resync_back = back;
@@ -1023,13 +1053,17 @@ namespace {
             return;
         }
         guest.ack = std::max(guest.ack, ack);
-        for (uint32_t f = first; f < first + count; f++) {
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t f = first + i;
             Inputs in{};
             for (int i = 0; i < game.samples_per_frame; i++) {
                 in[i] = r.pad();
             }
             if (!r.ok) {
                 return;
+            }
+            if (f < first || f >= guest.next + FRAME_WINDOW) {
+                continue; // past the window (or wrapped round): not kept
             }
             if (guest.inputs.size() <= f) {
                 guest.inputs.resize(f + 1);
@@ -1061,7 +1095,8 @@ namespace {
             return;
         }
         host.ack = std::max(host.ack, ack);
-        for (uint32_t f = first; f < first + count; f++) {
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t f = first + i;
             Whole whole{};
             for (int q = 0; q < players; q++) {
                 for (int i = 0; i < game.samples_per_frame; i++) {
@@ -1072,6 +1107,9 @@ namespace {
             uint8_t left = r.u8();
             if (!r.ok) {
                 return;
+            }
+            if (f < first || f >= host.next + FRAME_WINDOW) {
+                continue; // past the window (or wrapped round): not kept
             }
             if (wholes.size() <= f) {
                 wholes.resize(f + 1);
@@ -1155,10 +1193,17 @@ namespace {
             }
             return true;
         }
-        if (hosting && r.ok && kind == KIND_HELLO && (who == UNASSIGNED || !handshaken)) {
-            // Before the session starts a guest is the player its address has (the guests move up when one leaves);
-            // during it, one joining again takes the place of a player who left.
-            who = handshaken ? rejoin_slot(from_endpoint) : slot_for(from_endpoint);
+        if (hosting && r.ok && kind == KIND_HELLO) {
+            // A guest is the player its address has, whatever player its hello names: before the session starts, the
+            // one it was given or the first free (the guests move up when one leaves); during it, the player it names
+            // if that player is at this address (one only quiet a while plays on), or else for a copy joining again the
+            // place of a player who left. A hello from any other address can't take a player's place, or end the
+            // session.
+            bool theirs = handshaken && who >= 1 && who < players && remotes[who].known &&
+                remotes[who].endpoint == from_endpoint;
+            if (!theirs) {
+                who = handshaken ? rejoin_slot(from_endpoint) : slot_for(from_endpoint);
+            }
             if (who < 0) {
                 return false; // the session is full
             }
@@ -1222,6 +1267,12 @@ namespace {
             if (!r.ok) {
                 return true;
             }
+            if (hosting && !from.answered) {
+                from.answered = echo != 0 && echo <= clock_us();
+                if (!from.answered) {
+                    send_hello(from); // once, for this hello
+                }
+            }
             if (!hosting && !handshaken && in_progress && !joining_now) {
                 // Joining a session in progress, as a player who left it: the game waits for the host's save.
                 joining_now = true;
@@ -1284,12 +1335,12 @@ namespace {
                 // start with the same count.
                 say("[netplay] player %d's session is of %d players, this one's of %d\n", who + 1,
                         their_players, players);
-                for (int i = 0; i < 10; i++) {
-                    send_hello(from);
-                }
-                end_session(4);
+                turn_away(from, who);
+                return true;
             }
-            check_identity(from, who, theirs);
+            if (!check_identity(from, who, theirs)) {
+                return true;
+            }
             from.their_clock = their_clock;
             from.their_clock_at = clock_us();
             if (echo != 0 && clock_us() - echo > held) {
@@ -1306,7 +1357,7 @@ namespace {
                 }
             }
             from.saw_ours = from.saw_ours || saw;
-            if (handshaken && (!saw || from.rejoining)) {
+            if (handshaken && (!saw || from.rejoining) && (!hosting || from.answered)) {
                 send_hello(from); // it is still waiting for this copy's identity, or to be let in again
             }
         } else if (kind == KIND_INPUTS && hosting) {
@@ -1377,7 +1428,9 @@ namespace {
     void hello_everyone() {
         if (hosting) {
             for (int p = 1; p < players; p++) {
-                send_hello(remotes[p]);
+                if (remotes[p].answered) {
+                    send_hello(remotes[p]);
+                }
             }
         } else {
             send_hello(remotes[0]);
@@ -1424,6 +1477,7 @@ namespace {
                 r.rejoining = true;
                 r.identity_ok = false;
                 r.saw_ours = false;
+                r.answered = false;
                 r.endpoint = from;
                 say("[netplay] frame %" PRIu64 ": player %d is joining again, from %s\n", sframe, p + 1,
                         from.text().c_str());
@@ -1496,6 +1550,8 @@ namespace {
     // once when that grows or someone's frames wait a frame's time in a second, but down only a frame at a time, after
     // ten seconds in which it could have: a steady delay feels better than the lowest one (docs/netplay.md).
     Clock::time_point lower_since{};
+    int wait_floor = 0;                    // the delay the last rise for waits alone went to, not lowered to again
+    Clock::time_point wait_floor_since{};  // for a minute from then
     void adjust_delay() {
         if (!hosting || delay_forced || sframe % 15 != 0) {
             return;
@@ -1521,9 +1577,18 @@ namespace {
             wanted = target_delay + 1;
         }
         auto now = Clock::now();
+        if (wanted > target_delay && need <= target_delay) {
+            // Raised for waits alone: the delay it was is too low for these copies however short the round trip (on
+            // one computer, it went 3, 4, 3, 4, ...), so it doesn't come down to it again for a minute.
+            wait_floor = wanted;
+            wait_floor_since = now;
+        }
+        if (wait_floor != 0 && now - wait_floor_since > std::chrono::seconds(60)) {
+            wait_floor = 0;
+        }
         if (wanted > target_delay) {
             lower_since = now;
-        } else if (need < target_delay && worst_wait < 1.0) {
+        } else if (need < target_delay && worst_wait < 1.0 && target_delay > wait_floor) {
             if (lower_since == Clock::time_point{}) {
                 lower_since = now;
             } else if (now - lower_since > std::chrono::seconds(10)) {
@@ -1715,7 +1780,9 @@ namespace {
                 if (now >= next_hello) {
                     if (hosting) {
                         for (int p = 1; p < PORTS; p++) {
-                            send_hello(remotes[p]);
+                            if (remotes[p].known && remotes[p].answered) {
+                                send_hello(remotes[p]);
+                            }
                         }
                     } else {
                         send_hello(remotes[0]);

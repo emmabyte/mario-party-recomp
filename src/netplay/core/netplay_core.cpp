@@ -644,35 +644,54 @@ namespace {
         return true;
     }
 
-    void take_up(uint8_t* rdram, const Snapshot& snap) {
-        // The runtime keeps a native pointer in each of the game's threads (ultramodern's OSThread: its context, 8 bytes
-        // at +0x20), which is this copy's and no other's: it stays as this copy has it, in each thread both copies
-        // have (the same priority and id, and a pointer there in both).
-        const uint8_t* ram = snap.ram.data();
-        auto word = [](const uint8_t* m, size_t at) { uint32_t w; memcpy(&w, m + at, 4); return w; };
-        // A thread is known by its own fields, never by what its pointer looks like, since a snapshot can come from any
-        // system (Linux's heap is at 0x55.. or 0x7f.., Windows' and macOS's far lower): a priority and an id under 256,
-        // one state (stopped, runnable, running or waiting), its queue links nil, -1 or in RDRAM, its stack in RDRAM, and an
-        // 8-byte-aligned 64-bit user-space pointer for its context.
+    // The runtime keeps a native pointer in each of the game's threads (ultramodern's OSThread: its context, 8 bytes at
+    // +0x20), which is this copy's and no other's. A thread is known by its own fields, never by what its pointer looks
+    // like, since a snapshot can come from any system (Linux's heap is at 0x55.. or 0x7f.., Windows' and macOS's far
+    // lower): a priority and an id under 256, one state (stopped, runnable, running or waiting), its queue links nil, -1
+    // or in RDRAM, its stack in RDRAM, and an 8-byte-aligned 64-bit user-space pointer for its context.
+    uint32_t snap_word(const uint8_t* m, size_t at) {
+        uint32_t w;
+        memcpy(&w, m + at, 4);
+        return w;
+    }
+
+    bool thread_at(const uint8_t* m, size_t at) {
         auto in_rdram = [](uint32_t v) { return v >= 0x80000000u && v < 0x80800000u; };
         auto link = [&](uint32_t v) { return v == 0 || v == 0xFFFFFFFFu || in_rdram(v); };
-        auto thread_at = [&](const uint8_t* m, size_t at) {
-            uint32_t state = word(m, at + 0x10);
-            auto one = [](uint32_t v) { return v == 1 || v == 2 || v == 4 || v == 8; };
-            uint32_t next = word(m, at), queue = word(m, at + 0x08), hi = word(m, at + 0x24);
-            return word(m, at + 0x04) < 256 && word(m, at + 0x14) < 256 && (one(state & 0xFFFFu) || one(state >> 16)) &&
-                link(next) && link(queue) && in_rdram(word(m, at + 0x28)) &&
-                hi >= 1u && hi < 0x00008000u && (word(m, at + 0x20) & 7u) == 0;
-        };
+        auto one = [](uint32_t v) { return v == 1 || v == 2 || v == 4 || v == 8; };
+        uint32_t state = snap_word(m, at + 0x10);
+        uint32_t next = snap_word(m, at), queue = snap_word(m, at + 0x08), hi = snap_word(m, at + 0x24);
+        return snap_word(m, at + 0x04) < 256 && snap_word(m, at + 0x14) < 256 && (one(state & 0xFFFFu) || one(state >> 16)) &&
+            link(next) && link(queue) && in_rdram(snap_word(m, at + 0x28)) &&
+            hi >= 1u && hi < 0x00008000u && (snap_word(m, at + 0x20) & 7u) == 0;
+    }
+
+    // Whether this copy has the same thread (priority and id) at a place the snapshot has one.
+    bool same_thread(const uint8_t* rdram, const uint8_t* ram, size_t at) {
+        return thread_at(rdram, at) && snap_word(rdram, at + 0x14) == snap_word(ram, at + 0x14) &&
+            snap_word(rdram, at + 0x04) == snap_word(ram, at + 0x04);
+    }
+
+    // Takes up a snapshot. The native context stays as this copy has it in each thread both copies have; in a thread
+    // only the snapshot has it is cleared, never the other copy's pointer, which the runtime would follow into this
+    // copy's memory (the game's after_take_up starts such threads afresh, as Mario Party's board loaders).
+    void take_up(uint8_t* rdram, const Snapshot& snap) {
+        const uint8_t* ram = snap.ram.data();
         std::vector<std::pair<size_t, uint64_t>> keep;
+        size_t cleared = 0;
         for (size_t at = 0; at + 0x2C <= SNAP_SIZE; at += 8) {
-            size_t context = at + 0x20;
-            if (thread_at(rdram, at) && thread_at(ram, at) && word(rdram, at + 0x14) == word(ram, at + 0x14) &&
-                    word(rdram, at + 0x04) == word(ram, at + 0x04)) {
-                uint64_t v;
-                memcpy(&v, rdram + context, 8);
-                keep.emplace_back(context, v);
+            if (!thread_at(ram, at)) {
+                continue;
             }
+            uint64_t v = 0;
+            if (same_thread(rdram, ram, at)) {
+                memcpy(&v, rdram + at + 0x20, 8);
+            } else if (snap_word(ram, at + 0x04) != 0 || snap_word(ram, at + 0x14) != 0) {
+                cleared++; // a thread (a priority or an id, not only data shaped like one) this copy hasn't
+            } else {
+                continue;
+            }
+            keep.emplace_back(at + 0x20, v);
         }
         memcpy(rdram, ram, SNAP_SIZE);
         for (const auto& [at, v] : keep) {
@@ -681,8 +700,8 @@ namespace {
         if (game.set_extra_state != nullptr) {
             game.set_extra_state(snap.extra);
         }
-        fprintf(stderr, "[netplay] frame %" PRIu64 ": took up frame %" PRIu64 " (%zu threads' native contexts kept)\n",
-                frame_no, snap.frame, keep.size());
+        fprintf(stderr, "[netplay] frame %" PRIu64 ": took up frame %" PRIu64 " (%zu threads' native contexts kept, %zu "
+                "cleared)\n", frame_no, snap.frame, keep.size() - cleared, cleared);
         frame_no = snap.frame;
     }
 }
