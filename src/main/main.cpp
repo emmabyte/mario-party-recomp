@@ -2,6 +2,7 @@
 // render context, with the picture behind the launcher's menu (lib/mario-party-engine's launcher_background.cpp). The
 // natives the patches call are recomp_api.cpp, the settings config.cpp.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cassert>
