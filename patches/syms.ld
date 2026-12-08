@@ -21,3 +21,4 @@ recomp_hud_sprite_nudge = 0x8F00003C;
 recomp_zoom_2d_backgrounds = 0x8F000040;
 recomp_hud_picture_sides = 0x8F000044;
 mp_play_aspect_ratio = 0x8F000048;
+mp_netplay_loader_sent = 0x8F00004C;

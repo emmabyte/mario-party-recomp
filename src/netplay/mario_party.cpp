@@ -712,20 +712,17 @@ extern "C" gpr mp_netplay_ai_length(uint8_t* rdram, gpr length) {
 // queue, waits for its own, and puts them all back in order, so the board finds them as it would have.
 namespace {
     constexpr uint32_t LOADER_DONE = 0x800D7FD8; // D_800D7FD8: the finished pieces
-    uint32_t loader_sending = 0;
+    uint32_t loader_sending = 0;                 // the piece being waited for, while it is
 }
 
-// The hooks in func_8004A890: as it sends a piece to the loader, and once it has.
-extern "C" void mp_netplay_loader_send(gpr piece) {
-    loader_sending = netplay::active() ? uint32_t(piece) : 0;
-}
-
+// The native patches/background.c calls once func_8004A890 (patched there) has sent a piece to the loader, with the
+// piece in a0. The message is taken into the word below the patch's stack.
 extern "C" void mp_netplay_loader_sent(uint8_t* rdram, recomp_context* ctx) {
-    uint32_t piece = loader_sending;
-    loader_sending = 0;
-    if (piece == 0 || ctx->r2 != 0) {
+    if (!netplay::active()) {
         return;
     }
+    uint32_t piece = uint32_t(ctx->r4);
+    loader_sending = piece;
     uint32_t slot = (uint32_t(ctx->r29) - 0x10) & ~3u;
     int32_t waiting = MEM_W(8, (int32_t)LOADER_DONE);
     std::vector<int32_t> before;
@@ -739,6 +736,7 @@ extern "C" void mp_netplay_loader_sent(uint8_t* rdram, recomp_context* ctx) {
         osSendMesg(rdram, (int32_t)LOADER_DONE, m, OS_MESG_NOBLOCK);
     }
     osSendMesg(rdram, (int32_t)LOADER_DONE, done, OS_MESG_NOBLOCK);
+    loader_sending = 0;
     if (uint32_t(done) != piece) {
         fprintf(stderr, "[netplay] the background loader finished %08X while %08X was awaited\n", uint32_t(done), piece);
     }

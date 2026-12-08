@@ -106,6 +106,8 @@ u8* func_8004A868(u16 arg0);
 void func_80023728(void*);
 // The picture's shape the game plays by (src/game/recomp_api.cpp): 16:9 during netplay, whatever the window.
 f32 mp_play_aspect_ratio(void);
+// During netplay, waits for the tile just sent to the loader to be finished (src/netplay/mario_party.cpp).
+void mp_netplay_loader_sent(unk20* piece);
 f32 mp_aspect_ratio(void);
 s32 recomp_zoom_2d_backgrounds(void);
 s32 widescreen_current_overlay(void);
@@ -253,7 +255,10 @@ static unk20* tile_slot(u16 arg0, s32 games) {
         free_slot->bytes = func_8004A868(arg0);
         free_slot->dirTblSize = size;
         free_slot->archive = (archive != NULL) ? archive : MallocTemp(size);
-        osSendMesg(&D_800D6AF0, free_slot, 0);
+        // @recomp During netplay the tile is waited for, so how many are finished by a frame is the same on every copy.
+        if (osSendMesg(&D_800D6AF0, free_slot, 0) == 0) {
+            mp_netplay_loader_sent(free_slot);
+        }
         return free_slot;
     }
     return NULL;
