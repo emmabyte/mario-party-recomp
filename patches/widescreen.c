@@ -252,6 +252,8 @@ RECOMP_PATCH void func_800F9700_BuriedTreasure(Gfx* arg0) {
 
 // The picture's shape the game plays by (src/game/recomp_api.cpp): 16:9 during netplay, whatever the window.
 f32 mp_play_aspect_ratio(void);
+// The window's picture shape (lib/mario-party-engine), for what is only drawn and changes nothing the game keeps.
+f32 mp_aspect_ratio(void);
 
 // Face Lift's backdrop (overlay 0x0E), its object's frame function. The backdrop (func_800F9BC8_FaceLift) is a sprite
 // of 80x60 drawn as 6 strips of 80x10, each 4 times down and 4 times across the screen, so it repeats every 320
@@ -629,7 +631,7 @@ extern u8* D_800EE330[];
 // func_800F6C78_PiranhasPursuit), a little ahead of Center.x, where the camera is. A 4:3 picture keeps the game's, as
 // the console draws it; a wider one takes Center.x.
 f32 widescreen_piranhas_backdrop_basis(f32 x) {
-    if (mp_aspect_ratio() * (3.0f / 4.0f) <= 1.001f) {
+    if (mp_play_aspect_ratio() * (3.0f / 4.0f) <= 1.001f) {
         return x;
     }
     return Center.x;
@@ -688,7 +690,7 @@ f32 widescreen_piranhas_obstacle_reach(void) {
 // 4:3 had rain only in its 4:3 middle; us.toml's hooks call this as each drop's x is stored, and spread it as far
 // round 100 as the picture is wider than 4:3.
 f32 widescreen_piranhas_rain_x(f32 x) {
-    f32 wider = mp_aspect_ratio() * (3.0f / 4.0f);
+    f32 wider = mp_play_aspect_ratio() * (3.0f / 4.0f);
 
     if (wider <= 1.0f) {
         return x;
@@ -1196,7 +1198,7 @@ void widescreen_musical_floor(omObjData* stage) {
 #define TOWER_BELOW 4.0f
 
 void widescreen_tower(omObjData* room, s32 slot) {
-    f32 times = mp_aspect_ratio() * TOWER_SPARE / (4.0f / 3.0f);
+    f32 times = mp_play_aspect_ratio() * TOWER_SPARE / (4.0f / 3.0f);
     s16 copy;
 
     if (times <= TOWER_SPARE) {
@@ -1729,7 +1731,7 @@ static s32 widescreen_hud_wider(void) {
     if (board_back_4x3()) {
         return 0;
     }
-    wider = 120.0f * mp_aspect_ratio() - 160.0f;
+    wider = 120.0f * mp_play_aspect_ratio() - 160.0f;
 
     if (wider <= 0.01f) {
         return 0;
@@ -1758,7 +1760,7 @@ void widescreen_minigame_island_hud_right(void) {
 // Bowser's Magma Mountain draws the red eruption tint as a centered 8x8 sprite scaled to 39x29 (312x232 px).
 // In widescreen, scale its width with the aspect ratio (plus a small margin so there are no edge seams).
 f32 widescreen_magma_eruption_scale_x(void) {
-    f32 wider = mp_aspect_ratio() * (3.0f / 4.0f);
+    f32 wider = mp_play_aspect_ratio() * (3.0f / 4.0f);
     if (wider <= 1.001f) {
         return 39.0f;
     }
@@ -1846,7 +1848,7 @@ extern void func_8004858C(void* obj);
 
 // Keep the Bowser Space roulette selector off-screen in widescreen until it slides in.
 void widescreen_bowser_roulette_park_offscreen(void) {
-    f32 aspect = mp_aspect_ratio();
+    f32 aspect = mp_play_aspect_ratio();
     if (aspect <= (4.0f / 3.0f) + 0.001f) {
         return;
     }

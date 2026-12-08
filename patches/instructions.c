@@ -35,7 +35,8 @@ void instructions_clouds_beside(s16 form, s32 file) {
     }
 }
 
-f32 mp_aspect_ratio(void);
+// The picture's shape the game plays by (src/game/recomp_api.cpp): 16:9 during netplay, whatever the window.
+f32 mp_play_aspect_ratio(void);
 
 // The players. Before a minigame, its instructions screen's setup (one of the overlay's per-minigame functions) stages
 // each player who runs in at screen x -50 in 4:3's 320 wide, 50 past 4:3's left edge, shown or hidden, and its start
@@ -47,7 +48,7 @@ f32 mp_aspect_ratio(void);
 // test and end) this instead, as far past the window's left edge as -50 is past 4:3's. The runs keep their speed, so
 // one takes a few frames more. At 4:3 it is the game's own -50.
 f32 instructions_offstage_x(void) {
-    f32 wider = 120.0f * mp_aspect_ratio() - 160.0f;
+    f32 wider = 120.0f * mp_play_aspect_ratio() - 160.0f;
 
     return -50.0f - ((wider > 0.01f) ? wider : 0.0f);
 }
