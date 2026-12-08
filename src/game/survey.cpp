@@ -45,6 +45,13 @@ extern "C" void mp_survey_goto(uint8_t* rdram, gpr* overlay, gpr* event, gpr* st
     if ((int32_t)MEM_W(STAT, survey_vram) != -1) {
         *stat = (int32_t)MEM_W(STAT, survey_vram);
     }
+    // A board's overlay (0x36 DK's Jungle Adventure to 0x3D Eternal Star) is reached here without the board's own
+    // entrypoint, which sets GwSystem's board index (the halfword at 0x800ED5C2), so it would keep the old board's.
+    // From the rules' board (index 8), the minigame list after a turn never calls func_80047D48 and hangs.
+    int32_t to = (int32_t)*overlay;
+    if (to >= 0x36 && to <= 0x3D) {
+        MEM_H(0, (gpr)(int32_t)0x800ED5C2) = (int16_t)(to - 0x36);
+    }
     if (MEM_W(REQUEST, survey_vram) == 1) {
         MEM_W(REQUEST, survey_vram) = 0;
     }

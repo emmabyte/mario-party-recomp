@@ -74,6 +74,14 @@ else()
             string(REPLACE "/Zi" "/Z7" CMAKE_${flags} "${CMAKE_${flags}}")
         endforeach()
     endif()
+    # A Windows release publishes its .pdb beside the zip (tools/release.sh), so it names no folder of the machine that
+    # built it, which would name its account: paths in the debug info (and __FILE__) are the checkout's own, as is the
+    # build folder, no object keeps its compile line (every include folder), objects the link names by a relative path
+    # stay relative, and the exe names its .pdb with no folder.
+    if (CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+        add_compile_options("/clang:-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=" /clang:-gno-codeview-command-line)
+        add_link_options(/PDBSOURCEPATH:. /PDBALTPATH:%_PDB%)
+    endif()
 endif()
 
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
@@ -129,6 +137,19 @@ set(RT64_INTERPOLATE_RECT_SCROLLS ON)
 # depth's slope where RT64 passes 1: Coin Block Blitz puts its ? blocks' square shadows a little above the ground, 1.1
 # to 4 times its slope, and RT64 drew none of them but half of one.
 set(RT64_RDP_DECAL_TOLERANCE ON)
+# The game draws a 320x240 framebuffer in its heap as it starts, and later decodes other pictures into that memory.
+# Without render to RAM, RT64 kept that framebuffer and drew a texture loaded from its RAM from its old picture: after
+# about 40 minutes of a board, the rules screen's minigame preview landed there and was drawn black, or only its top
+# rows. RT64_DROP_CPU_WRITTEN_FRAMEBUFFERS drops a framebuffer once the CPU has changed a quarter of its bytes.
+set(RT64_DROP_CPU_WRITTEN_FRAMEBUFFERS ON)
+# Piranha's Pursuit's rain is the line microcode's G_LINE3D, which RT64 leaves out unless RT64_DRAW_LINES is on: drawn
+# as the RSP draws a line, 1.5 pixels wide between its ends' places on the screen, in the frames between too.
+set(RT64_DRAW_LINES ON)
+# A board's cannons, its Toad and its other models are drawn in an RSP task of their own, and RT64 dropped a pass whose
+# triangles all lay past 4:3's sides: in Wario's Battle Canyon the START island's cannon and the one across from it
+# vanished for a few frames as the camera panned away, short of a wide window's edges. RT64_DRAW_PAST_SIDES, on with
+# Emscripten and here too, still draws such a pass.
+set(RT64_DRAW_PAST_SIDES ON)
 add_subdirectory(${CMAKE_SOURCE_DIR}/lib/rt64 ${CMAKE_BINARY_DIR}/rt64)
 
 set(BUILD_SHARED_LIBS OFF)
@@ -256,8 +277,11 @@ target_sources(MarioPartyRecompiled PRIVATE
     ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/wipe.cpp
     ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/aspect_ratio.cpp
     ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/board_options.cpp
+    ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/input_lag.cpp
+    ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/texture_filter.cpp
     ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/model_ids.cpp
     ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/launcher_background.cpp
+    ${CMAKE_SOURCE_DIR}/lib/mario-party-engine/src/crash_report.cpp
     ${CMAKE_SOURCE_DIR}/src/game/recomp_api.cpp
     ${CMAKE_SOURCE_DIR}/src/game/survey.cpp
     ${CMAKE_SOURCE_DIR}/src/game/instructions.cpp

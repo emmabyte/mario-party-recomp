@@ -49,11 +49,17 @@
 // batch's vertex whose t lies on its tile's last two rows, short of the last row's middle, is moved to that middle,
 // where the puff is clear: the cloud fades out before its edges, which stay where they were, its puff a texel and a
 // half taller at most.
+//
+// A sheet's pictures may also share a batch, so its tile can't be clamped under one of them: Desert Dash's archway
+// signs (a star and a mushroom on the top 32 rows of a 64x64 CI4 sheet, row 31 clear) are quads in the batches that
+// draw the archway's wood from the bottom 32, and ended part way into row 31, a thin dark line under each sign. So a
+// triangle whose coordinates end in a clear line of its texture, the line past it seen, has its vertices past that
+// line's start moved onto it (clear_edges), as the title cloud's are; nothing is added to the batch's commands.
 
 #include "recomp.h"
 #include "librecomp/helpers.hpp"
-#include <cstdio>
 #include <algorithm>
+#include <climits>
 
 namespace {
     // The builder's globals (src/2C0C0.c).
@@ -86,6 +92,8 @@ namespace {
         bool clamp_s = false, clamp_t = false;
         int32_t reach_s = 0, reach_t = 0;   // the furthest its batches' coordinates go (10.5)
         bool any = false;
+        uint32_t format = 0;                // its SetTile's first word (format, size) and its palette
+        uint32_t palette = 0;
     } tile;
 
     // The last texel to clamp an axis at: the edge the batches reach, or the tile's own last texel.
@@ -190,6 +198,33 @@ namespace {
         move(also);
     }
 
+    // The temp heap's list (src/engine/mallocblock.c): each block's record straight after its data (its data at 0x00,
+    // its size at 0x08, the next record at 0x14), from D_800F65DC's next round to D_800F2B78, its first record.
+    constexpr gpr TEMP_HEAP = (int32_t)0x800F65DC;
+    constexpr gpr TEMP_HEAP_FIRST = (int32_t)0x800F2B78;
+
+    // How many colours fit from a palette to the end of the temp heap block it lies in (256 if it lies in none).
+    int32_t palette_room(uint8_t* rdram, gpr palette) {
+        uint32_t at = (uint32_t)palette;
+        gpr first = MEM_W(0, TEMP_HEAP_FIRST);
+        gpr record = MEM_W(0, TEMP_HEAP);
+        for (int n = 0; n < 0x10000; n++) {
+            if (!in_rdram(record, 0x18)) {
+                break;
+            }
+            record = MEM_W(0x14, record);
+            if (record == first || !in_rdram(record, 0x18)) {
+                break;
+            }
+            uint32_t data = (uint32_t)MEM_W(0, record);
+            uint32_t size = (uint32_t)MEM_W(8, record);
+            if (at >= data && at - data < size) {
+                return (int32_t)std::min<uint32_t>((data + size - at) / 2, 256);
+            }
+        }
+        return 256;
+    }
+
     // The palette's slots, the part's textures drawn with it read the first time a join asks; nullptr past MAX_SLOTS.
     Slots* slots_for(uint8_t* rdram, const Picture& p, const Picture& also) {
         for (int i = 0; i < slots_count; i++) {
@@ -213,8 +248,12 @@ namespace {
             mark_used(rdram, s, also);
         }
         // A palette loaded as 256 colours may hold fewer, the next one's straight after it (Board Selection's are
-        // 160 to 208): only a slot under the last one its textures use is its own.
-        int32_t top = 255;
+        // 160 to 208): only a slot under the last one its textures use is its own. And none past the end of the heap
+        // block it lies in: a texture may use colours past its palette's own (the "?" block a turn's dice block is
+        // sometimes made, form file 0xA0001, five faces: a palette of 208 colours a texel of its picture reads the
+        // 239th of, one of 232 the 245th), and a slot there is the heap's record of the block, straight after it. A
+        // join's colour written there broke the temp heap's list, and the game crashed walking it on the board.
+        int32_t top = std::min(255, palette_room(rdram, p.palette) - 1);
         while (top > 0 && !s.used[top]) {
             top--;
         }
@@ -493,6 +532,202 @@ namespace {
         picture.width = width;
         picture.height = height;
     }
+
+    constexpr uint32_t G_VTX = 0x01;
+    constexpr uint32_t G_TRI1 = 0x05;
+    constexpr uint32_t G_QUAD = 0x07;
+    constexpr uint32_t G_IM_FMT_RGBA = 0;
+    constexpr uint32_t G_IM_FMT_IA = 3;
+
+    // Whether a texel of the tracked tile's texture is seen: 1 if it is (alpha above 0), 0 if it is clear, -1 if its
+    // format doesn't say (an I texture, or a CI one with a palette not known).
+    int texel_seen(uint8_t* rdram, int32_t x, int32_t y) {
+        uint32_t fmt = (tile.format >> 21) & 7, siz = (tile.format >> 19) & 3;
+        int32_t i = y * (tile.last_s + 1) + x;
+        uint32_t v;
+        if (siz == 0) {
+            uint32_t b = MEM_BU(i >> 1, tile.texture);
+            v = (i & 1) ? (b & 0xF) : (b >> 4);
+        } else if (siz == 1) {
+            v = MEM_BU(i, tile.texture);
+        } else if (siz == 2) {
+            v = (uint16_t)MEM_H(i * 2, tile.texture);
+        } else {
+            return fmt == G_IM_FMT_RGBA ? MEM_BU(i * 4 + 3, tile.texture) != 0 : -1;
+        }
+        if (fmt == G_IM_FMT_CI) {
+            // A CI4 texture's palette is the 16 colours at its slot, those the builder loads at slot 0. The palette's
+            // address is whatever a SetTImg before its LoadTLUT gave, a segment one too, which isn't in RDRAM: reading
+            // that ended the program entering Toad's board.
+            if (siz > 1 || !in_rdram(picture_palette, picture_colours * 2) || (siz == 0 && tile.palette != 0) ||
+                (int32_t)v >= picture_colours) {
+                return -1;
+            }
+            uint32_t c = (uint16_t)MEM_H(v * 2, picture_palette);
+            return picture_rgba16 ? (c & 1) != 0 : (c & 0xFF) != 0;
+        }
+        if (fmt == G_IM_FMT_RGBA && siz == 2) {
+            return (v & 1) != 0;
+        }
+        if (fmt == G_IM_FMT_IA) {
+            return (siz == 0 ? v & 1 : siz == 1 ? v & 0xF : v & 0xFF) != 0;
+        }
+        return -1;
+    }
+
+    // The clear line a primitive's coordinates end in along an axis (rows if t, else columns), -1 for none: the line
+    // they end in (one they reach past by no more than PAST_EDGE not counted) when it is inside the texture, clear
+    // across the texels from to to on the other axis, and the line past it seen there.
+    int32_t clear_line(uint8_t* rdram, bool t, int32_t reach, int32_t from, int32_t to) {
+        int32_t last = t ? tile.last_t : tile.last_s;
+        if (!(t ? tile.clamp_t : tile.clamp_s) || reach <= PAST_EDGE || to < from) {
+            return -1;
+        }
+        int32_t line = (reach - PAST_EDGE - 1) >> 5;
+        if (line >= last) {
+            return -1;
+        }
+        bool seen_past = false;
+        for (int32_t i = from; i <= to; i++) {
+            int before = t ? texel_seen(rdram, i, line) : texel_seen(rdram, line, i);
+            int past = t ? texel_seen(rdram, i, line + 1) : texel_seen(rdram, line + 1, i);
+            if (before != 0 || past < 0) {
+                return -1;
+            }
+            seen_past |= past == 1;
+        }
+        return seen_past ? line : -1;
+    }
+
+    // A texture may be a sheet of pictures that triangles of one batch draw parts of, some on a picture with a clear
+    // edge and others on the picture past it: Desert Dash's archway signs, a star and a mushroom on the top 32 rows of
+    // a 64x64 CI4 sheet (row 31 clear), are quads in the same batches as the archway's wood, which is drawn with the
+    // bottom 32. The batches reach past row 32, so the tile isn't clamped (above). The sign quads end at t 1004..1012,
+    // part way into row 31, where the filter mixes in up to 60% of row 32, the wood's top row: a thin dark line under
+    // each sign, above the console's resolution.
+    //
+    // So a triangle (or a quad, two triangles in one command) whose coordinates end in a line inside its texture that
+    // is clear across it, the line past it seen, has its vertices past that line's start moved onto it, as the title
+    // cloud's are (below): the filter then reaches the clear line at the triangle's edge and mixes in nothing past it.
+    // The picture's seen part is drawn less than a texel taller across its whole height, and nothing else changes.
+    // A vertex another triangle of the batch uses unmoved is left, and so is every vertex of a triangle that has one.
+    // The batch's commands are left as they are, so the builder's display list holds what it made room for.
+    //
+    // The batch's commands end with its vertices' load and its triangles (func_8002E488), the load into the vertex
+    // buffer's start from the batch's first vertex.
+    void clear_edges(uint8_t* rdram, gpr end, gpr vertices, int32_t first, int32_t last) {
+        if (!tile.clamp_s && !tile.clamp_t) {
+            return;
+        }
+        int32_t width = tile.last_s + 1, height = tile.last_t + 1;
+        if (!in_rdram(tile.texture, (width * height * (4 << ((tile.format >> 19) & 3))) / 8)) {
+            return;
+        }
+        gpr load = 0;
+        for (gpr cmd = batch_start; cmd < end; cmd += 8) {
+            if (((uint32_t)MEM_W(0, cmd) >> 24) == G_VTX) {
+                load = cmd;
+            }
+        }
+        if (load == 0) {
+            return;
+        }
+        // F3DEX2's G_VTX: the count at bits 12..19, the slot one past the last at bits 1..7.
+        uint32_t load_w0 = (uint32_t)MEM_W(0, load);
+        int32_t loaded = (load_w0 >> 12) & 0xFF;
+        if ((int32_t)((load_w0 >> 1) & 0x7F) != loaded || loaded > last - first) {
+            return;
+        }
+
+        constexpr int MAX_VERTICES = 64;
+        constexpr int MAX_PRIMITIVES = 64;
+        struct Primitive {
+            int32_t vertex[6];
+            int count;
+            int32_t line_s, line_t;     // the clear lines it ends in, -1 for none
+        };
+        Primitive primitives[MAX_PRIMITIVES];
+        int count = 0;
+        bool kept[MAX_VERTICES] = {};       // a vertex that stays where it is
+        bool any = false;
+        for (gpr cmd = load + 8; cmd < end; cmd += 8) {
+            uint32_t w0 = (uint32_t)MEM_W(0, cmd), w1 = (uint32_t)MEM_W(4, cmd);
+            uint32_t op = w0 >> 24;
+            if ((op != G_TRI1 && op != G_QUAD) || count == MAX_PRIMITIVES) {
+                return;
+            }
+            Primitive& p = primitives[count++];
+            p.count = op == G_QUAD ? 6 : 3;
+            int32_t min_s = INT32_MAX, max_s = INT32_MIN, min_t = INT32_MAX, max_t = INT32_MIN;
+            for (int k = 0; k < p.count; k++) {
+                uint32_t word = k < 3 ? w0 : w1;
+                int32_t v = (int32_t)((word >> (16 - (k % 3) * 8)) & 0xFF) / 2;
+                if (v >= loaded || v >= MAX_VERTICES) {
+                    return;
+                }
+                p.vertex[k] = v;
+                gpr at = vertices + (first + v) * 16;
+                int32_t s = MEM_H(8, at), t = MEM_H(10, at);
+                min_s = std::min(min_s, s);
+                max_s = std::max(max_s, s);
+                min_t = std::min(min_t, t);
+                max_t = std::max(max_t, t);
+            }
+            // The texels across the primitive on each axis, those its coordinates run over.
+            int32_t from_s = std::max(min_s >> 5, 0), to_s = std::min((max_s - 1) >> 5, tile.last_s);
+            int32_t from_t = std::max(min_t >> 5, 0), to_t = std::min((max_t - 1) >> 5, tile.last_t);
+            p.line_s = clear_line(rdram, false, max_s, from_t, to_t);
+            p.line_t = clear_line(rdram, true, max_t, from_s, to_s);
+            any |= p.line_s >= 0 || p.line_t >= 0;
+        }
+        if (!any) {
+            return;
+        }
+
+        // Where each primitive would move each of its vertices: a vertex two primitives would put in different places
+        // (one of them leaving it) is kept.
+        int32_t to_s[MAX_VERTICES], to_t[MAX_VERTICES];
+        bool wanted[MAX_VERTICES] = {};
+        auto want = [&](const Primitive& p, int k, int32_t& s, int32_t& t) {
+            gpr at = vertices + (first + p.vertex[k]) * 16;
+            s = MEM_H(8, at);
+            t = MEM_H(10, at);
+            if (p.line_s >= 0 && s > p.line_s * 32) {
+                s = p.line_s * 32;
+            }
+            if (p.line_t >= 0 && t > p.line_t * 32) {
+                t = p.line_t * 32;
+            }
+        };
+        for (int i = 0; i < count; i++) {
+            for (int k = 0; k < primitives[i].count; k++) {
+                int32_t v = primitives[i].vertex[k], s, t;
+                want(primitives[i], k, s, t);
+                if (wanted[v] && (to_s[v] != s || to_t[v] != t)) {
+                    kept[v] = true;
+                }
+                wanted[v] = true;
+                to_s[v] = s;
+                to_t[v] = t;
+            }
+        }
+        // A primitive moves only if none of the vertices it would move is kept.
+        for (int i = 0; i < count; i++) {
+            const Primitive& p = primitives[i];
+            bool moves = p.line_s >= 0 || p.line_t >= 0;
+            for (int k = 0; k < p.count && moves; k++) {
+                moves = !kept[p.vertex[k]];
+            }
+            if (!moves) {
+                continue;
+            }
+            for (int k = 0; k < p.count; k++) {
+                gpr at = vertices + (first + p.vertex[k]) * 16;
+                MEM_H(8, at) = (int16_t)to_s[p.vertex[k]];
+                MEM_H(10, at) = (int16_t)to_t[p.vertex[k]];
+            }
+        }
+    }
 }
 
 // The instructions setup about to make its title cloud (form file 0xB0004), and back from it (above).
@@ -534,6 +769,8 @@ extern "C" void mp_model_batch_end(uint8_t* rdram) {
             // cms, shifts and cmt, shiftt: a shift scales the coordinates, which then aren't the texture's texels.
             tile.clamp_s = (((t1 >> 8) & 3) & G_TX_CLAMP) && (t1 & 0xF) == 0;
             tile.clamp_t = (((t1 >> 18) & 3) & G_TX_CLAMP) && ((t1 >> 10) & 0xF) == 0;
+            tile.format = (uint32_t)MEM_W(0, settile);
+            tile.palette = (t1 >> 20) & 0xF;
         }
     }
 
@@ -579,6 +816,9 @@ extern "C" void mp_model_batch_end(uint8_t* rdram) {
 
     gpr vertices = (gpr)(int32_t)MEM_W(0, VERTICES);
     int32_t first = MEM_H(0, BATCH_FIRST), last = MEM_H(0, BATCH_END);
+    if (!title_cloud) {
+        clear_edges(rdram, end, vertices, first, last);
+    }
     for (int32_t i = first; i < last; i++) {
         int32_t s = MEM_H(8, vertices + i * 16), t = MEM_H(10, vertices + i * 16);
         // The title cloud's bottom edges moved to the middle of its puff's last row, where it is clear (above).

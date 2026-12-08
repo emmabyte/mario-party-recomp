@@ -34,3 +34,20 @@ void instructions_clouds_beside(s16 form, s32 file) {
         func_80025830(copy, scale_x, scale_y, scale_z);
     }
 }
+
+f32 mp_aspect_ratio(void);
+
+// The players. Before a minigame, its instructions screen's setup (one of the overlay's per-minigame functions) stages
+// each player who runs in at screen x -50 in 4:3's 320 wide, 50 past 4:3's left edge, shown or hidden, and its start
+// runs each in from there, 12 to the right a frame, to its place; at the end some run back out, 12 to the left a frame
+// until past -50. A wider picture shows more than 4:3 on each side (120 x the aspect - 160 of 320 more: 53 at 16:9),
+// so -50 is inside it: a minigame that loads its players shown (Bowl Over) had all four standing piled on one another
+// at the window's left side, and those that hide them until they run showed each appear there, and vanish there on
+// the way out. us.toml's hooks give every one of those -50s (the staging x each setup stores, and each run-out's start
+// test and end) this instead, as far past the window's left edge as -50 is past 4:3's. The runs keep their speed, so
+// one takes a few frames more. At 4:3 it is the game's own -50.
+f32 instructions_offstage_x(void) {
+    f32 wider = 120.0f * mp_aspect_ratio() - 160.0f;
+
+    return -50.0f - ((wider > 0.01f) ? wider : 0.0f);
+}

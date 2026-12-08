@@ -174,7 +174,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: No ROM data tracked, TOML parses, Python compiles
+      - name: No ROM data tracked, TOML parses, Python compiles, minigames doc matches widescreen.c
         run: python -I tools/ci/check_repo.py
       # Called from the engine: its commit in place of the one this repo pins, for the cache key and the submodule update.
       - name: The engine at the commit under test
@@ -271,6 +271,9 @@ jobs:
           exit 1
       - name: Build runtime, renderer and frontend libraries
         run: ninja -C build librecomp ultramodern rt64 recompui recompinput nfd
+      # A patch replaces its function whole, so a us.toml hook in that function is never reached (Mario Party 3
+      # v0.2.43's DataRead patch dropped its Character Models hook, and the Star Lift crashed): the patches' run fails
+      # here naming such a function (hook_configs in patches.toml).
       - name: Build the patches
         run: ninja -C build PatchesLib
       - name: Compile the game's own sources

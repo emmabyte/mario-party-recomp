@@ -92,6 +92,10 @@ Party recomps. Each is Original by default, which plays as the console does:
   speed does, whatever the walking speed in a game's pause menu says.
 - **Map Scrolling**, Fast: the view moves twice as fast when you look around a board's map.
 
+Its Graphics tab ends with **Texture Filtering**, Nearest by default: every texture drawn sharp, its pixels square,
+3D models' too. Original draws each as the console does: most sprites and backgrounds sharp, but some of them, and
+most 3D models, smoothed.
+
 ## Mods
 
 The desktop build loads N64Recomp mods (`.nrm`) made for it (`game_id = "marioparty"`): in the launcher, before Start
@@ -99,6 +103,11 @@ Game, open Mods and press Install Mods, or drop the file onto the window, or put
 (`%LOCALAPPDATA%\MarioPartyRecompiled\mods` on Windows, `~/.config/MarioPartyRecompiled/mods` on Linux), and turn it on
 in the Mods list. The page in a browser loads no mods. How to make one, and what a mod can change: [mario-party-engine's
 docs/mods.md](https://github.com/n64hub/mario-party-engine/blob/main/docs/mods.md).
+
+## Thanks
+
+Thanks to [clintosfan](https://github.com/clintosfan) for testing it and reporting what they found, from minigames and
+boards cut off at 4:3 in a wide window to seams across textures and characters that jittered between the game's frames.
 
 ## License
 

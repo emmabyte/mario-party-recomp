@@ -26,6 +26,18 @@
 // src/aspect_ratio.cpp gives its width), so it stops short of the edge by as much as the window shows past 4:3, and
 // all a 4:3 picture showed there is still on screen. A map narrower than the picture keeps its camera in its middle,
 // with black at both sides, and one no wider than 320 is the game's own. Everything else is the game's as it was.
+//
+// Mini-Game Island's screens before and after a minigame (CLEAR!, MISS!) load a 320x240 picture behind them as a map of
+// 5x5 tiles through the same code, so a wide window kept black at their sides, and Chance Time its space, under a 3D
+// stage that reaches the window's sides by itself, and the results screens their standings' backdrop. With nothing
+// beside the map to draw, a
+// map no wider than the picture is zoomed about the screen's middle until it reaches the window's sides in the scenes
+// widescreen.c names (background_zoomed_to_sides), its shape kept: as much more of its top and bottom is cut off as the
+// window is wider than 4:3.
+// With Settings > Graphics > 2D Backgrounds on Zoom to Fill (the default; src/game/config.cpp's
+// recomp_zoom_2d_backgrounds), so is one in any overlay from 0x36 on, the boards' and their events' (Bowser's and Boo's
+// visits, the star from Toad, the board's introduction and ending); on 4:3 those keep the game's picture whole, with
+// black at its sides.
 
 #include "patches.h"
 #include "PR/os.h"
@@ -94,6 +106,9 @@ u8* func_8004A868(u16 arg0);
 void func_80023728(void*);
 // The picture's shape the game plays by (src/game/recomp_api.cpp): 16:9 during netplay, whatever the window.
 f32 mp_play_aspect_ratio(void);
+f32 mp_aspect_ratio(void);
+s32 recomp_zoom_2d_backgrounds(void);
+s32 widescreen_current_overlay(void);
 
 // The slots past the game's 40, and their tiles.
 static unk20 extra_slots[SLOTS - GAME_SLOTS];
@@ -349,8 +364,17 @@ static u8* tile_data(s32 j, s32 i) {
     return ((j < COLUMNS) && (i < ROWS) && (grid[j][i] != NULL)) ? grid[j][i]->data : NULL;
 }
 
+// Whether the scene's background, a map of the screen's size, is zoomed until it reaches the window's sides
+// (background_zoomed_to_sides).
+static s32 zoomed_to_sides;
+
+void background_zoomed_to_sides(s32 zoomed) {
+    zoomed_to_sides = zoomed;
+}
+
 RECOMP_PATCH void func_8004ACEC(Gfx** game_gfx, s32 arg1, u8 arg2) {
     s32 column0, row0, i, j;
+    f32 scale;
     s16 saved;
     Gfx** gfx;
 
@@ -366,8 +390,12 @@ RECOMP_PATCH void func_8004ACEC(Gfx** game_gfx, s32 arg1, u8 arg2) {
     func_8004A950();
     func_80061264(saved);
 
-    // @recomp In a list of the tiles' own, black behind them, to the window's edges.
-    gfx = board_back_begin(game_gfx);
+    // @recomp In a list of the tiles' own, black behind them, to the window's edges. Tiles drawn see-through (the
+    // board ending's, at 0x60 and 0xC0) have no black behind them, only past the map's sides: the game never clears
+    // the frame, so on a console they blend over the frame before's picture and come to their full brightness. Over
+    // black they were as dim as their alpha, and the game's own opaque picture of the stage drawn over them showed as
+    // stair-stepped light blocks in a dark screen.
+    gfx = (D_800C4F7C < 0xFF) ? board_back_begin_blended(game_gfx) : board_back_begin(game_gfx);
     gSPDisplayList((*gfx)++, D_800C4F80);
     gfx_words(gfx, 0xFB000000, 0xFFFFFF00 | D_800C4F7C);
     if (D_800C4F7C < 0xFF) {
@@ -384,8 +412,16 @@ RECOMP_PATCH void func_8004ACEC(Gfx** game_gfx, s32 arg1, u8 arg2) {
         gfx_words(gfx, 0xE200001C, 0x00552048);
     }
 
-    // @recomp The tiles at their places on the map, moved by the scroll.
-    board_back_view(gfx, left_edge(), top_edge(), 1.0f, FALSE, D_800C4F78->unk8 * TILE_WIDTH);
+    // @recomp The tiles at their places on the map, moved by the scroll, or zoomed about the screen's middle until the
+    // picture reaches the window's sides.
+    // The map's tiles end half a pixel short of the screen's right edge, so it is zoomed a pixel wider than the window.
+    scale = 1.0f;
+    if ((zoomed_to_sides || (recomp_zoom_2d_backgrounds() && widescreen_current_overlay() >= 0x36)) && (D_800C4F78->unk8 * TILE_WIDTH <= 320)) {
+        scale = mp_aspect_ratio() * 0.75f;
+        scale = (scale > 1.0f) ? scale * (321.0f / 320.0f) : 1.0f;
+    }
+    board_back_view(gfx, left_edge() + 160.0f * (1.0f - 1.0f / scale), top_edge() + 120.0f * (1.0f - 1.0f / scale),
+                    scale, FALSE, D_800C4F78->unk8 * TILE_WIDTH);
     column0 = first_column() - LEFT_COLUMNS;
     row0 = first_row() - TOP_ROWS;
     for (i = 0; i < ROWS; i++) {
@@ -399,4 +435,23 @@ RECOMP_PATCH void func_8004ACEC(Gfx** game_gfx, s32 arg1, u8 arg2) {
     }
     board_back_end(gfx);
     func_8004A530();
+}
+
+extern TextWindow* D_800ED4B0;
+
+RECOMP_PATCH void func_800714F0(s16 arg0, u8 arg1, u8 arg2, u8 arg3) {
+    TextWindow* textWindow = &D_800ED4B0[arg0];
+
+    textWindow->unk_0D = arg1;
+    textWindow->unk_0E = arg2;
+    textWindow->unk_0F = arg3;
+    func_800674F4(textWindow->unk_44, 0, arg1, arg2, arg3);
+    // @recomp The results screen after a minigame (0x7C) and Mini-Game Island's CLEAR!/MISS! screen (0x7D) dim their
+    // picture with a black text window of the screen's size, which a wide window stretches out to its sides with its
+    // rounded corners: moved up and left and drawn larger, its corners and edges are past the window's.
+    s32 ovl = widescreen_current_overlay();
+    if ((ovl == 0x7C || ovl == 0x7D) && arg1 == 0 && arg2 == 0 && arg3 == 0) {
+        func_80066DC4(textWindow->unk_44, 0, -32, -32);
+        func_8006DE20(arg0, 2.0f, 1.3f);
+    }
 }

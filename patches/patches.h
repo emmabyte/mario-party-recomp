@@ -29,8 +29,13 @@ void recomp_load_overlays(u32 rom, void* ram, u32 size);
 
 // Whether the overlay that loads is a scene drawn at 4:3 (widescreen.c).
 void widescreen_overlay(s32 overlay);
+void background_zoomed_to_sides(s32 zoomed);
+void widescreen_backdrop_zoomed(s32 zoomed);
 
 // Whether the overlay that loads is Cast Aways, or another in its place (cast_aways.c).
 void cast_aways_overlay(s32 overlay);
+
+// Whether the overlay that loads moves its camera's near plane closer (near_plane.c).
+void near_plane_overlay(s32 overlay);
 
 #endif
