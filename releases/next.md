@@ -1,0 +1,3 @@
+**New:**
+
+- **Online play (alpha)**: two to four players, each on their own computer with this release, their own ROM and the same mods, play one party together. Choose **Online Play** in the launcher: one player hosts a party and gives the others their address, the others join it, and the game starts on every computer once all are ready. Each player plays with their own controller, everyone plays from the host's save, and a party that ends early can be resumed. `ONLINE.txt`, beside the program, says how, including how others reach the host (UDP port 7845). Nothing opens a network port unless you choose Online Play. Contributed by emmabyte ([#260](https://github.com/n64hub/mario-party-recomp/pull/260)).
